@@ -1,0 +1,27 @@
+# Only pyproject.toml, appa/, migrations/, Caddyfile and web/ (without its build output) go into images.
+# Never personal data or secrets.
+.git
+.env
+.env.*
+data
+private
+config
+evals
+docs
+tests
+scripts
+deploy
+.venv
+.claude
+.codex
+.agents
+*.egg-info
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+**/node_modules
+web/dist
+*.sqlite*
+*.db
+backups

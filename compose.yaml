@@ -1,0 +1,172 @@
+# The job board on one machine. Run deploy/setup.sh once (it writes .env), then `docker compose up`.
+# On a public server, compose.public.yaml publishes ports 80 and 443 instead (deploy/DEPLOY.md).
+#
+# Who can reach what:
+#   caddy   the only published port: on this computer only (127.0.0.1), or 80/443 with compose.public.yaml
+#   web     the API; on `front` (Caddy only) and `data`; no published port, no route to the internet
+#   poller  reads job boards on the internet (`egress`) and writes jobs (`data`)
+#   migrate updates the tables once, then exits; the only service with the owner's password
+#   seed    adds the job boards and list feeds to read (new ones only), then exits
+#   db      Postgres on `data` only: no ports, no route to or from the internet
+name: appa
+
+x-locked-down: &locked-down
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+x-app: &app
+  <<: *locked-down
+  build: { context: ., target: app }
+  image: appa-app:local
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+
+services:
+  caddy:
+    <<: *locked-down
+    build: { context: ., target: caddy }
+    image: appa-caddy:local
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
+      WEB_UPSTREAM: "172.31.240.20:8000"
+    # The only published port, and only on this computer.
+    ports: ["127.0.0.1:${HTTP_PORT:-8080}:80"]
+    volumes: ["caddy-data:/data", "caddy-config:/config"]
+    networks:
+      edge: {}
+      front: { ipv4_address: 172.31.240.10 }
+    mem_limit: 256m
+    depends_on:
+      web: { condition: service_healthy }
+
+  web:
+    <<: *app
+    init: true # a tiny init passes stop signals on, so a deploy doesn't wait out the grace period
+    command: ["python", "-m", "appa.web"]
+    environment:
+      DATABASE_URL: "postgresql://appa_web:${WEB_DB_PASSWORD:?run deploy/setup.sh}@db:5432/appa?sslmode=disable"
+      # Listen only on the front network, where only Caddy is.
+      WEB_HOST: "172.31.240.20"
+      WEB_PORT: "8000"
+      # X-Forwarded-For is believed only from Caddy's address.
+      TRUSTED_PROXY: "172.31.240.10"
+    networks:
+      front: { ipv4_address: 172.31.240.20 }
+      data: {}
+    mem_limit: 512m
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://172.31.240.20:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      start_interval: 1s
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  poller:
+    <<: *app
+    init: true
+    command: ["appa", "poll"]
+    environment:
+      POLL_WORKERS: "${POLL_WORKERS:-8}"
+      POLL_MAX_AGE_DAYS: "${POLL_MAX_AGE_DAYS:-90}" # jobs posted longer ago than this are never saved
+      DATABASE_URL: "postgresql://appa_poller:${POLLER_DB_PASSWORD:?run deploy/setup.sh}@db:5432/appa?sslmode=disable"
+      CRAWLER_CONTACT: "${CRAWLER_CONTACT:?set CRAWLER_CONTACT in .env (a contact page or project address)}"
+      # Keys for API sources. Empty means that source is skipped.
+      ADZUNA_APP_ID: "${ADZUNA_APP_ID:-}"
+      ADZUNA_APP_KEY: "${ADZUNA_APP_KEY:-}"
+      RAPIDAPI_KEY: "${RAPIDAPI_KEY:-}"
+      FINDWORK_API_KEY: "${FINDWORK_API_KEY:-}"
+      USAJOBS_API_KEY: "${USAJOBS_API_KEY:-}"
+      USAJOBS_EMAIL: "${USAJOBS_EMAIL:-}"
+      THEMUSE_API_KEY: "${THEMUSE_API_KEY:-}"
+    networks: [data, egress]
+    mem_limit: 1g
+    stop_grace_period: 30s
+    depends_on:
+      seed: { condition: service_completed_successfully }
+
+  # Adds the job boards and list feeds to read, then exits. Runs on every start; sources already there are
+  # left as they are, so a board set aside stays set aside.
+  seed:
+    <<: *app
+    restart: "no"
+    command: ["appa", "seed"]
+    environment:
+      DATABASE_URL: "postgresql://appa_poller:${POLLER_DB_PASSWORD:?run deploy/setup.sh}@db:5432/appa?sslmode=disable"
+    networks: [data]
+    mem_limit: 256m
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  # Updates the tables, then exits. Only this step has the owner's password.
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["appa", "migrate"]
+    environment:
+      MIGRATE_DATABASE_URL: "postgresql://appa_owner:${OWNER_DB_PASSWORD:?run deploy/setup.sh}@db:5432/appa?sslmode=disable"
+    networks: [data]
+    mem_limit: 256m
+    depends_on:
+      db: { condition: service_healthy }
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    # Sized for a 2-4 GB server; raise PG_SHARED_BUFFERS (about a quarter of memory) on a bigger one.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - work_mem=8MB
+      - -c
+      - maintenance_work_mem=64MB
+    stop_grace_period: 60s # let Postgres finish a clean shutdown
+    read_only: true
+    # Only what the image's start script needs to hand its files to the postgres user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/var/run/postgresql:size=1m", "/tmp:size=64m"]
+    environment:
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?run deploy/setup.sh}"
+      OWNER_DB_PASSWORD: "${OWNER_DB_PASSWORD}"
+      POLLER_DB_PASSWORD: "${POLLER_DB_PASSWORD}"
+      WEB_DB_PASSWORD: "${WEB_DB_PASSWORD}"
+    volumes:
+      - db-data:/var/lib/postgresql
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/init.sh:ro
+    # No ports: only services on the internal `data` network can reach it.
+    networks: [data]
+    mem_limit: 1g
+    shm_size: 256m
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "appa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_interval: 1s
+      start_period: 30s
+
+networks:
+  edge: {} # Caddy's published port
+  front: # Caddy and the API only; fixed addresses so the API can name Caddy as its one trusted hop
+    internal: true
+    ipam: { config: [{ subnet: 172.31.240.0/24 }] }
+  data:
+    internal: true # no route to or from the internet
+  egress: {} # the poller's way out to job boards
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

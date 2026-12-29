@@ -1,0 +1,159 @@
+import { describe, expect, test } from "vitest";
+import { addressQuery, apiParams, changed, DEFAULTS, type Filters, isDay, readFilters, toggle } from "./filters.ts";
+
+describe("readFilters", () => {
+  test("an empty address is the defaults: new grad and entry", () => {
+    expect(readFilters("")).toEqual(DEFAULTS);
+    expect(DEFAULTS.levels).toEqual(["new_grad", "entry"]);
+  });
+
+  test("reads every filter", () => {
+    const f = readFilters(
+      "?q=data+analyst&level=intern,mid&window=3d&sponsorship=yes,unknown&citizenship=not_mentioned" +
+        "&clearance=not_mentioned&workplace=remote&job_type=full_time&family=software,data_ml" +
+        "&salary_min=60000&deadline_within=14&hide_reposts=1&level_words=0&country=us&region=ny" +
+        "&place=US-NY/New%20York,GB,US-CA",
+    );
+    expect(f).toEqual({
+      q: "data analyst",
+      levels: ["intern", "mid"],
+      levelWords: false,
+      window: "3d",
+      sponsorship: ["unknown", "yes"],
+      citizenship: "not_mentioned",
+      clearance: "not_mentioned",
+      workplace: ["remote"],
+      jobType: ["full_time"],
+      family: ["software", "data_ml"],
+      salaryMin: 60000,
+      deadlineWithin: 14,
+      hideReposts: true,
+      place: ["US-NY/New York", "GB", "US-CA"],
+      country: "US",
+      region: "NY",
+    });
+  });
+
+  test("keeps only places written the way the server writes them", () => {
+    expect(readFilters("?place=new%20york,US-NY,US-NY,us-ca,US-NY/%3Cb%3E,GB/S%C3%A3o%20Paulo").place)
+      .toEqual(["US-NY", "GB/São Paulo"]);
+    const eleven = Array.from({ length: 11 }, (_, i) => `US-${"ABCDEFGHIJK"[i]}A`).join(",");
+    expect(readFilters(`?place=${eleven}`).place).toHaveLength(10);
+  });
+
+  test("places go to the API and the address as one comma list", () => {
+    const f = readFilters("?place=US-NY/New%20York,US-CA");
+    expect(apiParams(f).get("place")).toBe("US-NY/New York,US-CA");
+    expect(readFilters(addressQuery(f)).place).toEqual(["US-NY/New York", "US-CA"]);
+  });
+
+  test("level=all means every level", () => {
+    expect(readFilters("?level=all").levels).toEqual([]);
+  });
+
+  test("drops unknown and bad values", () => {
+    const f = readFilters(
+      "?level=boss&window=yesterday&sponsorship=maybe,yes&workplace=moon&salary_min=-5&deadline_within=9999" +
+        "&citizenship=maybe&clearance=required&country=USA&hide_reposts=perhaps",
+    );
+    expect(f.levels).toEqual(DEFAULTS.levels); // only unknown levels: the default
+    expect(f.window).toBe("90d");
+    expect(f.sponsorship).toEqual(["yes"]);
+    expect(f.workplace).toEqual([]);
+    expect(f.salaryMin).toBeNull();
+    expect(f.deadlineWithin).toBeNull();
+    expect(f.citizenship).toBe("");
+    expect(f.clearance).toBe("required");
+    expect(f.country).toBe("");
+    expect(f.hideReposts).toBe(false);
+  });
+
+  test("keeps the board's order and drops repeats", () => {
+    expect(readFilters("?level=senior,new_grad,senior").levels).toEqual(["new_grad", "senior"]);
+  });
+
+  test("a day window must be a real day", () => {
+    expect(readFilters("?window=2026-12-27").window).toBe("2026-12-27");
+    expect(readFilters("?window=2026-02-30").window).toBe("90d");
+    expect(readFilters("?window=2026-11").window).toBe("2026-11");
+    expect(readFilters("?window=2026-13").window).toBe("90d");
+    expect(readFilters("?window=all").window).toBe("all");
+    expect(readFilters("?window=month").window).toBe("month");
+    expect(isDay("1999-12-31")).toBe(false);
+  });
+
+  test("cuts very long searches", () => {
+    expect(readFilters(`?q=${"a".repeat(500)}`).q).toHaveLength(200);
+  });
+});
+
+describe("addressQuery", () => {
+  test("defaults make a bare address", () => {
+    expect(addressQuery(DEFAULTS)).toBe("");
+    expect(addressQuery({ ...DEFAULTS, q: "   " })).toBe("");
+  });
+
+  test("writes only what differs from the default", () => {
+    expect(addressQuery({ ...DEFAULTS, q: "nurse", hideReposts: true })).toBe("?q=nurse&hide_reposts=1");
+    expect(addressQuery({ ...DEFAULTS, levels: [] })).toBe("?level=all");
+    expect(addressQuery({ ...DEFAULTS, levels: ["entry", "new_grad"] })).toBe(""); // the default, in any order
+  });
+
+  test("round trips through the address", () => {
+    const views: Filters[] = [
+      DEFAULTS,
+      { ...DEFAULTS, levels: [] },
+      { ...DEFAULTS, q: "forward deployed engineer ", levels: ["intern"], levelWords: false, window: "2026-12-01" },
+      {
+        ...DEFAULTS,
+        sponsorship: ["yes"],
+        citizenship: "not_mentioned",
+        clearance: "not_mentioned",
+        workplace: ["remote", "hybrid"],
+        jobType: ["internship"],
+        family: ["healthcare"],
+        salaryMin: 0,
+        deadlineWithin: 7,
+        hideReposts: true,
+        window: "1d",
+        country: "US",
+        region: "CA",
+      },
+    ];
+    for (const f of views) expect(readFilters(addressQuery(f))).toEqual(f);
+  });
+});
+
+describe("apiParams", () => {
+  test("sends the default levels", () => {
+    expect(apiParams(DEFAULTS).toString()).toBe("window=90d&level=new_grad%2Centry");
+    expect(addressQuery(DEFAULTS)).toBe(""); // the 3-month default stays out of the address
+    expect(addressQuery({ ...DEFAULTS, window: "all" })).toBe("?window=all");
+  });
+
+  test("sends no level when every level is wanted, and the cursor when paging", () => {
+    const p = apiParams({ ...DEFAULTS, levels: [], q: "nurse" }, "abc");
+    expect(p.get("level")).toBeNull();
+    expect(p.get("q")).toBe("nurse");
+    expect(p.get("cursor")).toBe("abc");
+  });
+
+  test("uses only the API's parameter names", () => {
+    const p = apiParams(readFilters("?q=x&level=mid&window=7d&sponsorship=no&citizenship=not_mentioned&clearance=not_mentioned" +
+      "&workplace=onsite&job_type=contract&family=legal&salary_min=1&deadline_within=2&hide_reposts=1&level_words=0&country=US&region=TX"));
+    const allowed = ["q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "country", "region",
+      "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words", "cursor", "limit"];
+    for (const name of p.keys()) expect(allowed).toContain(name);
+    expect([...p.keys()]).toHaveLength(15);
+  });
+});
+
+test("toggle adds and removes", () => {
+  expect(toggle(["a"], "b")).toEqual(["a", "b"]);
+  expect(toggle(["a", "b"], "a")).toEqual(["b"]);
+});
+
+test("changed ignores the search words", () => {
+  expect(changed({ ...DEFAULTS, q: "nurse" })).toBe(false);
+  expect(changed({ ...DEFAULTS, workplace: ["remote"] })).toBe(true);
+});

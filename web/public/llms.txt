@@ -1,0 +1,55 @@
+# appa: a job board you can search for someone
+
+appa lists jobs read straight from employers' own career pages, in every field, with a focus on people starting out (new grads, entry level, interns). Every job links to the employer's page, where the person applies. You can't apply through appa, and you shouldn't apply for anyone without asking them.
+
+Tags (level, visa, workplace, salary...) come from written rules over the posting's own words, never from AI. A tag is set only when the posting says it plainly; "unknown" or "not_mentioned" means the posting didn't say. Treat those as unknown, not as no.
+
+No key or login. Every request is a plain GET on this site and answers JSON.
+
+## Search jobs
+
+GET /api/jobs  ->  {jobs: [...], next_cursor, total_estimate, reading}
+
+Newest first. Every parameter is optional. Lists are comma-separated (level=new_grad,entry).
+
+- q: words in the job title. Typos and short forms are fine ("foward deployed", "FDE", "swe"). Level words in q ("intern", "new grad") also filter by that level; add level_words=false to stop that.
+- level: new_grad, entry, intern, mid, senior, unconfirmed, mixed. A job whose years range spans levels counts for each ("2-4 years" is entry and mid).
+- window: when the job went up. 1d, 3d, 7d, 30d, 90d, week (since Monday), month (since the 1st), all, a month (2026-12), a day (2026-12-27) or a range (2026-12-01..2026-12-27). Default: all. Days are New York days.
+- sponsorship: yes, no, unknown (does the posting say it sponsors visas).
+- citizenship: required, not_mentioned (U.S. citizenship).
+- clearance: required, preferred, not_mentioned (security clearance).
+- workplace: remote, hybrid, onsite, unknown.
+- job_type: full_time, part_time, contract, internship, temporary, unknown.
+- family: software, data_ml, it_security, hardware, engineering, product, design, science_research, sales, marketing, customer_support, operations, finance_accounting, legal, people_hr, healthcare, education, consulting, admin, trades_manufacturing, retail_hospitality, media_writing, other.
+- place: where the job is, from GET /api/places. A country (US, GB, CA...), a U.S. state (US-NY) or a city (US-NY/New York, GB/London). A comma list means any of them. A job listed in several places is in each: "San Francisco; New York" matches US-CA and US-NY. Use the exact values /api/places gives.
+- country: a two-letter code; region: a U.S. state code (NY). Shorter forms of place.
+- salary_min: a yearly amount; keeps jobs whose posted pay reaches it.
+- deadline_within: days; keeps jobs whose posting gives an application deadline that soon.
+- hide_reposts: true hides jobs the company closed and posted again within 30 days.
+- limit: jobs per page, at most 50. cursor: the next_cursor from the last page.
+
+A bad value answers 400 with a message saying what is allowed.
+
+Each job has: id, title, company, location, country, region, places (every place it is in), url (the employer's page), level, levels, years_min, years_max, sponsorship, citizenship, clearance, workplace, job_type, family, salary_min, salary_max, salary_currency, deadline, start_date, start_immediately, dropped_at (when it went up), reposted, closed.
+
+## One job, with proof
+
+GET /api/jobs/{id}  ->  the job, plus evidence: the posting's own words each tag was read from.
+Quote the evidence when you tell the person why a job fits.
+
+## Counts and freshness
+
+GET /api/facets  ->  how many jobs each filter value has, under the same parameters as /api/jobs.
+GET /api/places  ->  every place with open jobs and how many each has, most first: {places: [{place, jobs}]}.
+GET /api/stats   ->  open jobs, new today, and when the board was last read.
+
+## Manners
+
+- At most 120 requests a minute and 5,000 a day for each of /api/jobs, /api/jobs/{id} and /api/facets, and 30 a minute for /api/places (it changes every few minutes at most; fetch it once). Too many answers 429 with a Retry-After header in seconds; wait that long and try again.
+- Ask for what you need: filter on the server instead of paging through everything.
+- Link the person to the job's url so they apply on the employer's own page.
+
+## Example
+
+/api/jobs?q=data+analyst&level=new_grad,entry&window=7d&sponsorship=yes&limit=20
+/api/jobs?level=new_grad&place=US-NY/New%20York,US-NJ&limit=20

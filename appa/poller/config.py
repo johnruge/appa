@@ -1,0 +1,84 @@
+"""The poller's settings: how often to read, how hard to push each host. Defaults here; a few can be
+changed with environment variables (POLL_*). Nothing secret lives here."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import timedelta
+
+
+def _num(name: str, default: float) -> float:
+    """A positive number from the environment, or the default when it's unset or not a positive number."""
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+# Seconds between two requests to the same host, shared by every poller process (fetch_limits).
+# The first entry whose suffix matches the host wins; DEFAULT_GAP otherwise.
+HOST_GAPS = (
+    ("greenhouse.io", 0.5),
+    ("lever.co", 0.5),
+    ("ashbyhq.com", 0.5),
+    ("myworkdayjobs.com", 2.0),
+    ("myworkdaysite.com", 2.0),
+    ("oraclecloud.com", 2.0),
+)
+
+# Board ATSs whose read stops at a fixed number of rows (the feed reads at most MAX_PAGES pages of PAGE rows,
+# per appa/feeds/boards/<ats>.py). A read that comes near the cap may be missing jobs, so it never closes
+# anything. Workday isn't here: its feed says itself whether paging reached the end (workday.read().complete).
+READ_CAPS = {
+    "adp_workforce_now": 20 * 50,
+    "eightfold": 10 * 50,
+    "hireology": 100 * 50,
+    "join_com": 5 * 50,
+    "lever": 100 * 50,
+    "lever_eu": 100 * 50,
+    "manatal": 100 * 50,
+    "oracle_hcm": 50 * 40,
+    "phenom": 50 * 50,
+}
+# A read with at least this share of its cap counts as cut short (feeds drop a few malformed rows per page).
+CAP_MARGIN = 0.9
+
+
+@dataclass
+class Settings:
+    """Everything the poll loop and the savers read. Tests build one with small numbers."""
+
+    board_every: timedelta = field(default_factory=lambda: timedelta(hours=_num("POLL_BOARD_EVERY_HOURS", 6)))
+    list_every: timedelta = field(default_factory=lambda: timedelta(hours=_num("POLL_LIST_EVERY_HOURS", 2)))
+    workers: int = field(default_factory=lambda: int(_num("POLL_WORKERS", 8)))
+    batch: int = 64  # sources picked per round
+    lease: timedelta = timedelta(minutes=30)  # a picked source isn't picked again by anyone for this long
+    max_results: int = 5000  # per read, a safety cap
+    # Jobs whose own posted date is older than this are never saved: the board holds what went up recently.
+    max_age: timedelta = field(default_factory=lambda: timedelta(days=_num("POLL_MAX_AGE_DAYS", 90)))
+    retry_pauses: tuple[float, ...] = (2.0, 8.0)  # seconds before each retry of a failed read
+    disable_after: int = 10  # failures in a row before a source is set aside
+    reprobe_every: timedelta = timedelta(days=7)  # how often a set-aside source is tried again
+    max_backoff: timedelta = timedelta(hours=24)  # longest wait after failures
+    default_gap: float = field(default_factory=lambda: _num("POLL_HOST_GAP_SECONDS", 1.0))
+    host_gaps: tuple[tuple[str, float], ...] = HOST_GAPS
+    min_pause: timedelta = timedelta(minutes=10)  # after a 429 or 403 from a host
+    max_pause: timedelta = timedelta(hours=6)  # a Retry-After longer than this is cut to this
+    describe_batch: int = 50  # posting texts fetched per round
+    describe_tries: int = 4  # attempts before a job's text is given up on
+    check_batch: int = 50  # direct link checks per round
+    check_every: timedelta = timedelta(days=7)
+    retag_batch: int = 500
+    words_every: timedelta = timedelta(minutes=10)  # appa.search.refresh_words at most this often
+    idle_sleep: float = 30.0  # seconds the loop sleeps when nothing is due
+
+    def gap_for(self, host: str) -> float:
+        """Seconds to leave between requests to this host."""
+        host = host.lower()
+        for suffix, gap in self.host_gaps:
+            if host == suffix or host.endswith("." + suffix):
+                return gap
+        return self.default_gap

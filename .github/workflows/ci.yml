@@ -1,0 +1,82 @@
+# Every push and pull request: Python lint and tests (against a real Postgres), the page's checks and
+# build, and a scan for secrets. main only takes changes that pass all three (scripts/protect-main.sh).
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18  # what production runs (compose.yaml)
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Each URL needs a query string: the tests append &options=... to pick their own schema.
+      TEST_MIGRATE_DATABASE_URL: postgresql://appa_owner:ci_owner@localhost:5432/appa_test?sslmode=disable
+      TEST_POLLER_DATABASE_URL: postgresql://appa_poller:ci_poller@localhost:5432/appa_test?sslmode=disable
+      TEST_WEB_DATABASE_URL: postgresql://appa_web:ci_web@localhost:5432/appa_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -e '.[dev]'
+      - run: ruff check appa tests
+      - run: ruff format --check appa tests
+      - name: Test database
+        run: PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f scripts/ci-db.sql
+      - name: Tests
+        # -rs lists skips; without the database URLs the database tests would skip, so a skip for that fails CI.
+        run: |
+          pytest -q -rs | tee pytest.log
+          test "${PIPESTATUS[0]}" -eq 0
+          ! grep -q "no test database" pytest.log
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"  # what the image builds with (Dockerfile)
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every commit, not only the last
+      - name: gitleaks
+        env:
+          VERSION: 8.28.0
+        run: |
+          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz" | tar xz gitleaks
+          ./gitleaks git . --redact --verbose
+          ./gitleaks dir . --redact

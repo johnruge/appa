@@ -1,0 +1,7 @@
+# For a public server: Caddy answers on ports 80 and 443 (HTTP/3 on 443/udp) and gets an HTTPS
+# certificate for SITE_ADDRESS by itself. Use it with compose.yaml; deploy/DEPLOY.md sets this up by putting
+#   COMPOSE_FILE=compose.yaml:compose.public.yaml
+# in .env, so plain `docker compose ...` commands use both files.
+services:
+  caddy:
+    ports: !override ["80:80", "443:443", "443:443/udp"]

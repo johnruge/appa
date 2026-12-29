@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+
+# Local data and secrets: never commit
+.env
+.env.*
+!.env.example
+data/
+private/
+
+# Local Claude tooling
+.claude/*
+!.claude/launch.json
+
+# Your own agent skills and tool settings stay on your machine
+.agents/
+.codex/
+backups/
