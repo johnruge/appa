@@ -91,9 +91,40 @@ docker compose ps -a       # caddy, web, poller, db running; migrate and seed "E
 ```
 
 The first build takes a few minutes. On start, `migrate` builds the tables, `seed` adds about 1,000 job
-boards and 47 list feeds, and the poller starts reading them: boards every 6 hours, lists every 2. The
+boards and 30 list feeds, and the poller starts reading them: boards every 6 hours, lists every 2. The
 first pass fills the board with jobs posted in the last 90 days; give it a few hours. Watch it with
 `docker compose logs -f poller`, and open `https://your-domain/`.
+
+## 4b. Cloudflare in front (recommended)
+
+Cloudflare's free plan sits between visitors and the server: it hides the server's address, stops floods
+before they reach it, and serves most of the page from its own cache. Do this once step 4 works over HTTPS.
+
+1. **Put the domain's DNS on Cloudflare** (free plan). While setting up, the `A` record is **DNS only**
+   (grey cloud), so Caddy can get its certificate directly.
+2. **SSL/TLS → Overview:** set the mode to **Full (strict)**. **SSL/TLS → Edge Certificates:** leave
+   **Always Use HTTPS** off. Caddy redirects to HTTPS itself, and renews its certificate over plain HTTP
+   through Cloudflare.
+3. **Tell Caddy Cloudflare's addresses**, so it believes Cloudflare's `CF-Connecting-IP` header (the
+   visitor's real address, which the rate limits count by) from Cloudflare and from no one else:
+
+   ```sh
+   { curl -fsS https://www.cloudflare.com/ips-v4; echo; curl -fsS https://www.cloudflare.com/ips-v6; echo; } \
+     | tr -s '\n' ' ' | sed 's/ $//; s/^/CDN_RANGES="/; s/$/"/' >> .env
+   tail -1 .env               # CDN_RANGES="173.245.48.0/20 ... 2c0f:f248::/32"
+   docker compose up -d
+   ```
+
+   Without this line, every visitor looks like Cloudflare and they all share one rate limit.
+4. **Turn the proxy on** (orange cloud) for the `A` record. `https://your-domain/health` should still say
+   `{"status":"ok"}`.
+5. **Let only Cloudflare reach ports 80 and 443.** In your provider's firewall (not ufw: Docker's published
+   ports go around ufw), allow TCP 80 and 443 from Cloudflare's addresses only (the same list), and
+   SSH from anywhere or from your own address. Now nobody can skip Cloudflare by finding the server.
+
+Cloudflare's list changes rarely; check https://www.cloudflare.com/ips/ a couple of times a year and update
+both `.env` and the firewall. Under a flood, **Security → Settings → Under Attack mode** makes every
+visitor pass a quick browser check first.
 
 ## 5. Backups (do this the same day)
 
@@ -149,13 +180,17 @@ All go in `.env`, then `docker compose up -d`:
 | `POLL_WORKERS` | 8 | Parallel reads; 4 is gentler on a 2 GB server |
 | `PG_SHARED_BUFFERS` | 256MB | Postgres memory; about a quarter of the server's |
 | `PG_EFFECTIVE_CACHE_SIZE` | 1GB | About half to three quarters of the server's memory |
+| `CDN_RANGES` | none | Cloudflare's addresses, when the site is behind Cloudflare (step 4b) |
 | API keys (`ADZUNA_APP_ID`, ...) | empty | Optional extra sources; see `.env.example` |
 
 ## If something goes wrong
 
 - **No HTTPS certificate:** the domain doesn't point at the server yet, or ports 80/443 are closed. Check
   `docker compose logs caddy`. Don't delete the `caddy-data` volume: it holds the certificate, and asking
-  for new ones over and over runs into Let's Encrypt's limits.
+  for new ones over and over runs into Let's Encrypt's limits. Behind Cloudflare, also check that
+  **Always Use HTTPS** is off and the firewall lets Cloudflare's addresses reach port 80.
+- **Cloudflare shows error 526:** Caddy has no certificate yet. Set the record to DNS only until
+  `https://your-domain/` works, then turn the proxy back on.
 - **Every `docker compose` command fails with "set CRAWLER_CONTACT":** add it to `.env`.
 - **The board stays empty:** `docker compose logs seed` should say how many boards were added, and
   `docker compose logs poller` shows each read. Reads fail with `blocked` when the server can't reach the

@@ -32,6 +32,8 @@ services:
     environment:
       SITE_ADDRESS: "${SITE_ADDRESS:-:80}"
       WEB_UPSTREAM: "172.31.240.20:8000"
+      # Cloudflare's addresses, when the site is behind Cloudflare (see deploy/DEPLOY.md). Empty: none.
+      CDN_RANGES: "${CDN_RANGES:-127.0.0.1/32}"
     # The only published port, and only on this computer.
     ports: ["127.0.0.1:${HTTP_PORT:-8080}:80"]
     volumes: ["caddy-data:/data", "caddy-config:/config"]

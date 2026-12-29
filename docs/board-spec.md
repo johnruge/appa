@@ -7,7 +7,7 @@ this file disagree, fix one of them on purpose.
 
 | Package | Job | Talks to |
 |---|---|---|
-| `appa/feeds` | Every source: 47 lists, 50+ ATS adapters. Each declares `public_use` | the internet, through `appa/sources/http.py` |
+| `appa/feeds` | Every source: 30 lists, 36 board adapters. Each declares `public_use` | the internet, through `appa/sources/http.py` |
 | `appa/tags` | `tag(Posting) -> Tags`: rules only, no model | nothing (pure functions) |
 | `appa/search` | Reads a title query, builds the SQL for search and filters | Postgres, as the caller's connection |
 | `appa/poller` | Reads every source on its own clock, saves jobs, closes missing ones | feeds, tags, search (word list), Postgres as `appa_poller` |

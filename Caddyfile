@@ -11,6 +11,12 @@
 			idle 2m
 		}
 		max_header_size 16KB
+		# Behind Cloudflare every request arrives from a Cloudflare address, and the visitor's own is in
+		# CF-Connecting-IP. That header is believed only from the addresses in CDN_RANGES (Cloudflare's
+		# published list, set in .env); anyone else sending it is ignored. Unset, nothing is trusted.
+		trusted_proxies static {$CDN_RANGES:127.0.0.1/32}
+		client_ip_headers CF-Connecting-IP
+		trusted_proxies_strict
 	}
 	log default {
 		# Addresses carry people's searches and IPs say who searched, so neither is logged.
@@ -55,9 +61,10 @@
 	handle @api {
 		@notget not method GET
 		respond @notget 405
-		# Caddy ignores a visitor's own X-Forwarded-For and sends the real address; the API
-		# believes that header only from Caddy (TRUSTED_PROXY).
+		# Caddy replaces any X-Forwarded-For with the one address it settled on (the visitor's, or
+		# Cloudflare's report of it); the API believes that header only from Caddy (TRUSTED_PROXY).
 		reverse_proxy {$WEB_UPSTREAM:web:8000} {
+			header_up X-Forwarded-For {client_ip}
 			transport http {
 				dial_timeout 3s
 				response_header_timeout 15s
