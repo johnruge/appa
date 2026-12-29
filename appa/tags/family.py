@@ -4,12 +4,16 @@ Rules are tried in order and the first one that matches wins, so specific phrase
 "security engineer", "sales engineer") come before the broad ones ("engineer"). A title no rule
 recognises stays `other`, and so do titles whose kind of work is unclear ("Systems Engineer",
 "Product Engineer", "Research Engineer" are software at one company and hardware at the next).
+"Engineering Manager" is unclear in the same way, and common enough that the posting's own words settle it
+(`engineering_manager`): someone runs a web team, someone else runs highway projects.
 Bracketed asides and ids ("(R6214)", "#5953") are dropped first.
 """
 
 from __future__ import annotations
 
 import re
+
+from appa.tags.text import around
 
 FAMILIES = (
     "software", "data_ml", "it_security", "hardware", "engineering", "product", "design", "science_research",
@@ -60,7 +64,7 @@ RULES = [
                  r"\b(?:ios|android|mobile|web|frontend|backend|firmware|embedded|game|compiler|kernel|"
                  r"distributed systems|founding|python|java|golang|rust|c\+\+) engineer\b|"
                  r"\bmember of technical staff\b|"
-                 r"\bhead of engineering\b|\bengineering manager\b"),
+                 r"\bhead of engineering\b"),
     ("hardware", r"\b(?:hardware|electrical|electronics?|asic|fpga|analog|rtl|silicon|chip|vlsi|pcb|rf|antenna|"
                  r"cpu|gpu|soc|power integrity|signal integrity|mask design|physical design|design verification|"
                  r"formal verification|physical verification|electronic warfare)\b[\w\s/-]{0,30}\bengineer"),
@@ -138,6 +142,26 @@ MORE = {
     r"\border management\b|\bmaterial handler\b|\bproject coordinator\b",
 }
 RULES = [(k, re.compile(f"{p}|{MORE[k]}" if k in MORE else p, re.I)) for k, p in RULES]
+_AFTER_ENGINEERING = [k for k, _ in RULES].index("engineering") + 1
+
+ENGINEERING_MANAGER = re.compile(r"\bengineering (?:manager|mgr)\b", re.I)
+# Words that show what an engineering manager's team builds. "Hardware", "vehicles" and "tooling" are left out:
+# software teams at robotics and AI companies say them all the time.
+SOFTWARE_WORK = re.compile(
+    r"\bsoftware\b|\b(?:back|front)[- ]?end\b|\bfull[- ]?stack\b|\bcodebases?\b|\bcode reviews?\b|\bmicroservices?\b|"
+    r"\bAPIs?\b|\bkubernetes\b|\bdistributed systems\b|\bCI/CD\b|\bSaaS\b|\b(?:AWS|GCP|Azure)\b|\bcloud\b|\bpython\b|"
+    r"\btypescript\b|\bjavascript\b|\bgolang\b|\bproduct engineer(?:s|ing)?\b|\bmachine learning\b|\bLLMs?\b|"
+    r"\b(?:web|mobile) apps?\b|\btech(?:nology)? stack\b|\bproduction systems\b|\bdata pipelines?\b|\bdevelopers?\b|"
+    r"\balgorithms?\b|\bopen[- ]source\b",
+    re.I,
+)
+PHYSICAL_WORK = re.compile(
+    r"\bcivil\b|\bhighways?\b|\broadways?\b|\bbridges\b|\bconstruction\b|\bmechanical\b|\bstructural\b|\bHVAC\b|"
+    r"\bmanufactur\w+|\bfabricat\w+|\bmachining\b|\bweld\w*|\bCAD\b|\bsolidworks\b|\bprofessional engineer\b|"
+    r"\bPE licen[sc]e\b|\baerospace\b|\bpropulsion\b|\bavionics\b|\belectrical\b|\bsubstations?\b|\bfactory\b|"
+    r"\bassembl(?:y|ies)\b|\bpower plants?\b|\bmillwork\b",
+    re.I,
+)
 
 ASIDE = re.compile(r"\((?:R\d+|\d+|[^)]*\d{3,}[^)]*)\)|#\d+|\b\d{3,}\s*-\s*")
 
@@ -147,9 +171,27 @@ def family(title: str) -> tuple[str, str]:
     t = ASIDE.sub(" ", title or "")
     # The main part first ("Software Engineer" in "Software Engineer, Legal"), then the whole title.
     main = re.split(r",|\s[-–—|:]\s|\(", t, maxsplit=1)[0]
+    manager = ENGINEERING_MANAGER.search(main)
     for part in (main, t):
-        for name, pat in RULES:
+        # An engineering manager's other title words are the team's subject, not the kind of work: "Actuarial
+        # Engineering Manager" isn't finance. So the rules after the engineering ones don't apply.
+        for name, pat in RULES[:_AFTER_ENGINEERING] if manager else RULES:
             m = pat.search(part)
             if m:
                 return name, m.group(0)
+    return "other", ""
+
+
+def engineering_manager(title: str, text: str) -> tuple[str, str]:
+    """What a plain "Engineering Manager" title leaves open, from the posting: 'software' or 'engineering' and a
+    quote, by which kind of work it talks about; 'other' and '' when it doesn't say. Two software words are
+    enough unless physical work comes up more; physical work has to stand out, since many software companies
+    sell to factories and builders."""
+    if not ENGINEERING_MANAGER.search(title or ""):
+        return "other", ""
+    soft, hard = list(SOFTWARE_WORK.finditer(text or "")), list(PHYSICAL_WORK.finditer(text or ""))
+    if len(soft) >= 2 and len(soft) >= len(hard):
+        return "software", around(text, soft[0].start(), soft[0].end())
+    if len(hard) >= 3 and len(hard) > 2 * len(soft):
+        return "engineering", around(text, hard[0].start(), hard[0].end())
     return "other", ""

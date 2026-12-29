@@ -77,7 +77,7 @@ class Tags:
 
 
 # Bump when any rule changes; the poller re-tags jobs with an older version.
-VERSION = 7
+VERSION = 8
 
 
 def tag(posting: Posting) -> Tags:
@@ -118,6 +118,10 @@ def tag(posting: Posting) -> Tags:
     fam, fam_words = family.family(title)
     if fam != "other":
         note("family", fam, "family.title", fam_words)
+    else:
+        fam, fam_words = family.engineering_manager(title, text)
+        if fam != "other":
+            note("family", fam, "family.text", fam_words)
     py = pay.salary(text, h.get("salary", ""))
     if py.min is not None:
         note("salary_min", py.min, py.rule, py.quote)

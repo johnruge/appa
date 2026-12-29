@@ -53,7 +53,10 @@ export type Sighting = {
   first_seen_at: string | null;
   last_seen_at: string | null;
 };
-export type JobDetail = Job & { last_checked_at: string | null; evidence: Evidence[]; sources: Sighting[] };
+/** posting_read is false while appa has only the job's title and its source's labels, not the posting itself. */
+export type JobDetail = Job & {
+  last_checked_at: string | null; posting_read?: boolean; evidence: Evidence[]; sources: Sighting[];
+};
 
 // How the server read the title query ("how we read your search").
 export type Reading = {

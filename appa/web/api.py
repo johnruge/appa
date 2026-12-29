@@ -133,7 +133,7 @@ def counts(request: Request):
     return replies.cached(request, out, 30)
 
 
-_JOB = "SELECT {cols}, last_seen_at, last_checked_at FROM jobs WHERE id = %s AND public"
+_JOB = "SELECT {cols}, has_text, last_seen_at, last_checked_at FROM jobs WHERE id = %s AND public"
 _EVIDENCE = "SELECT tag, value, rule, snippet FROM job_evidence WHERE job_id = %s ORDER BY tag, rule"
 # Only sources whose jobs we may show are named. The sighting's own URL is never sent: it may be a list's.
 _SOURCES = """
@@ -173,6 +173,7 @@ def job(request: Request, id: str):
     out["closed"] = row["closed_at"] is not None
     checked = max(t for t in (row["last_seen_at"], row["last_checked_at"]) if t is not None)
     out["last_checked_at"] = _plain(checked)
+    out["posting_read"] = row["has_text"]  # false: the tags come from the title and the source's labels only
     out["evidence"] = [{**e, "snippet": (e["snippet"] or "")[:MAX_SNIPPET]} for e in evidence]
     out["sources"] = sources
     return replies.cached(request, out, 60)

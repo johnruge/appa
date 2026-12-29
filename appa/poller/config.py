@@ -67,7 +67,8 @@ class Settings:
     host_gaps: tuple[tuple[str, float], ...] = HOST_GAPS
     min_pause: timedelta = timedelta(minutes=10)  # after a 429 or 403 from a host
     max_pause: timedelta = timedelta(hours=6)  # a Retry-After longer than this is cut to this
-    describe_batch: int = 50  # posting texts fetched per round
+    describe_batch: int = 100  # posting texts fetched per pass of the queue
+    describe_per_host: int = 5  # of those, at most this many from one host, so a slow host doesn't hold up the rest
     describe_tries: int = 4  # attempts before a job's text is given up on
     check_batch: int = 50  # direct link checks per round
     check_every: timedelta = timedelta(days=7)
