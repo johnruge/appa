@@ -671,9 +671,69 @@ def test_level_lead_is_senior(title, text, want):
     assert t(title, text).level == want
 
 
-def test_version_is_7():
-    """Places (with cities) were added, so stored tags from older versions get re-tagged."""
-    assert VERSION == 7
+def test_version_is_8():
+    """Leaders' first rungs and engineering managers changed, so stored tags from older versions get re-tagged."""
+    assert VERSION == 8
+
+
+@pytest.mark.parametrize(
+    "title, text, want",
+    [
+        # leading people or projects: the "I" alone says nothing
+        ("Engineering Manager I - Cumberland County Project Development Unit", "", "unconfirmed"),
+        ("Supervisor I", "", "unconfirmed"),
+        ("Nurse Supervisor I - Cluster 4", "", "unconfirmed"),
+        ("Project Superintendent 1", "", "unconfirmed"),
+        ("Assistant Store Manager, Level 1", "", "unconfirmed"),
+        ("Production Manager I/II", "", "unconfirmed"),
+        ("Recreation Camp Supervisor (1 Vacancy)", "", "unconfirmed"),
+        # the years asked decide
+        ("Engineering Manager I", "Requirements\nA minimum of six years of engineering experience.", "senior"),
+        ("Supervisor I", "Requirements\n1+ years of experience in retail.", "entry"),
+        # other level words still count
+        ("Senior Program Manager I", "", "senior"),
+        ("Junior Project Manager I", "", "entry"),
+        ("Supervisor II", "", "mid"),
+        # managers of accounts, cases or a product, and people who aren't managers
+        ("Technical Account Manager I", "", "entry"),
+        ("Business Relationship Manager I", "", "entry"),
+        ("Customer Success Manager I, Scale", "", "entry"),
+        ("Product Manager I", "", "entry"),
+        ("Software Engineer I", "", "entry"),
+    ],
+)
+def test_the_first_rung_of_leading_people_is_not_entry(title, text, want):
+    """'Supervisor I' runs a team; 'Engineer I' and 'Account Manager I' are beginners' rungs."""
+    assert t(title, text).level == want
+
+
+ROADS = "Leads civil design of highway projects through construction. Requires a Professional Engineer license."
+WEB = "You will lead backend engineers building our APIs and own the health of the codebase."
+
+
+@pytest.mark.parametrize(
+    "title, text, want",
+    [
+        ("Engineering Manager I - Cumberland County Project Development Unit", ROADS, "engineering"),
+        ("Engineering Manager", WEB, "software"),
+        ("Engineering Manager", "", "other"),
+        ("Engineering Manager", "You will lead a great team.", "other"),
+        # a mention of factories doesn't outweigh the software
+        ("Engineering Manager", WEB + " Our customers are manufacturers and construction firms.", "software"),
+        # the title names the field: it isn't overruled by the text, or by what the team's product is about
+        ("Software Engineering Manager", ROADS, "software"),
+        ("Propulsion Engineering Manager", WEB, "engineering"),
+        ("Electrical Engineering Manager", "", "hardware"),
+        ("Engineering Manager, Data Platform", "", "data_ml"),
+        ("Engineering Manager - Wealth Management App", WEB, "software"),
+        ("Head of Engineering", "", "software"),
+    ],
+)
+def test_engineering_managers_are_filed_by_what_the_posting_is_about(title, text, want):
+    """'Engineering Manager' alone is software at one employer and road building at the next."""
+    got = t(title, text)
+    assert got.family == want
+    assert want == "other" or any(e.tag == "family" and e.snippet for e in got.evidence)
 
 
 # ---- fixes from the 2026-12-28 judge run on live jobs ---------------------------------------------

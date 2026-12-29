@@ -126,6 +126,16 @@ def read_had_errors() -> bool:
 SHARED_SERVERS = ("myworkdayjobs.com", "myworkdaysite.com")
 
 
+def pace_key_sql(url: str) -> str:
+    """pace_key() for a query: an SQL expression for the host the link in column `url` takes turns under. Plain
+    string functions, because the describe queue runs it on every waiting job (a regexp took 20 seconds on 80,000)."""
+    host = f"lower(split_part({url}, '/', 3))"
+    shared = " ".join(
+        f"WHEN right({host}, {len(s) + 1}) = '.{s}' THEN split_part({host}, '.', -3) || '.{s}'" for s in SHARED_SERVERS
+    )
+    return f"CASE {shared} ELSE {host} END"
+
+
 def pace_key(host: str) -> str:
     """The name a host takes turns under: the shared server for multi-company hosts, else the host."""
     host = host.lower()

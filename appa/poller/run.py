@@ -1,5 +1,6 @@
 """The poll loop: pick the sources that are due, read them on a bounded thread pool, save what they return,
-then work the queues (posting text, re-tagging, direct link checks) and rebuild the search word list.
+then check links directly and rebuild the search word list. Posting text and re-tagging have a thread of their
+own, so they keep going while a long backlog of sources is read.
 
 Every source has its own clock (`sources.next_poll_at`, `poll_every`). Picking a source leases it (pushes
 next_poll_at forward) inside a SKIP LOCKED update, so several poller processes never read the same source at
@@ -15,6 +16,7 @@ import logging
 import os
 import random
 import re
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -121,7 +123,7 @@ class Poller:
         self.pool = ConnectionPool(
             dsn,
             min_size=1,
-            max_size=self.settings.workers * 2 + 2,
+            max_size=self.settings.workers * 2 + 2,  # source readers, text readers, and the two loops
             timeout=30,
             kwargs={"row_factory": dict_row, "connect_timeout": 5, "application_name": "appa-poller"},
             configure=_configure,
@@ -312,7 +314,7 @@ class Poller:
     # ---- queues -------------------------------------------------------------------------------------------
 
     def describe_queue(self) -> int:
-        """Fetch posting text for a bounded batch of jobs that have none; returns how many got text."""
+        """Fetch posting text for one batch of jobs that have none; returns how many got text."""
         now = self.clock()
         jobs = describe.due(self.pool, self.settings, now)
         with ThreadPoolExecutor(self.settings.workers) as ex:
@@ -322,6 +324,16 @@ class Poller:
         """Re-tag one batch of jobs tagged by older rules; returns how many."""
         with self.pool.connection() as conn:
             return tagging.retag(conn, self.settings.retag_batch)
+
+    def work_queues(self) -> int:
+        """One pass of the text and re-tag queues; returns how many jobs it moved on."""
+        return _quietly(self.describe_queue, 0) + _quietly(self.retag, 0)
+
+    def _queue_loop(self, stop: threading.Event) -> None:
+        """Work the queues until told to stop, resting only when a pass gets nothing done."""
+        while not stop.is_set():
+            if not self.work_queues():
+                stop.wait(self.settings.idle_sleep)
 
     def check_links(self) -> dict:
         """Directly check a batch of jobs no complete source vouches for, and close long-silent ones."""
@@ -351,9 +363,15 @@ class Poller:
 
     # ---- the loop -----------------------------------------------------------------------------------------
 
-    def round(self, limit: int | None = None, kind: str | None = None, max_time: timedelta | None = None) -> list[dict]:
-        """Read every source due now (up to `limit`, and for at most `max_time`), then work the queues once.
-        Returns the reads' counts."""
+    def round(
+        self,
+        limit: int | None = None,
+        kind: str | None = None,
+        max_time: timedelta | None = None,
+        queues: bool = True,
+    ) -> list[dict]:
+        """Read every source due now (up to `limit`, and for at most `max_time`), then work the text and re-tag
+        queues once (unless `queues` is off) and check links. Returns the reads' counts."""
         results: list[dict] = []
         started = time.monotonic()
         with ThreadPoolExecutor(self.settings.workers) as ex:
@@ -363,22 +381,28 @@ class Poller:
                     break
                 results += [r for r in ex.map(self.run_source, picked) if r is not None]
                 if max_time is not None and time.monotonic() - started >= max_time.total_seconds():
-                    break  # a long backlog of reads must not starve the queues and the word list
+                    break  # a long backlog of reads must not starve the link checks and the word list
         if results:
             self.refresh_words()
-        self.describe_queue()
-        self.retag()
+        if queues:
+            self.work_queues()
         self.check_links()
         return results
 
     def loop(self, once: bool = False, limit: int | None = None, kind: str | None = None) -> list[dict]:
         """Poll until stopped (or one round with once=True); returns the last round's counts."""
         self.sync()
-        while True:
-            # Between rounds the queues run; a round that keeps finding due sources still ends every
-            # words_every, so posting text, link checks and the word list keep up during a big backlog.
-            results = self.round(limit, kind, None if once else self.settings.words_every)
-            if once:
-                return results
-            if not results:
-                self.sleep(self.settings.idle_sleep)
+        if once:
+            return self.round(limit, kind)
+        # Posting text and re-tagging run beside the reads, not between them: during a big backlog a round lasts
+        # words_every, and a batch per round would leave most jobs tagged from their title alone for days.
+        stop = threading.Event()
+        queues = threading.Thread(target=self._queue_loop, args=(stop,), name="queues", daemon=True)
+        queues.start()
+        try:
+            while True:
+                if not self.round(limit, kind, self.settings.words_every, queues=False):
+                    self.sleep(self.settings.idle_sleep)
+        finally:
+            stop.set()
+            queues.join(timeout=30)

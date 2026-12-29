@@ -142,6 +142,13 @@ def test_one_job_has_its_evidence_dates_and_sources(site):
     assert SIGHTING_URL not in str(job)
 
 
+def test_a_job_says_whether_its_posting_was_read(site, pg):
+    assert ok(site, f"/api/jobs/{site.ids['swe']}")["posting_read"] is True
+    with pg.connect("poller") as c:
+        c.execute("UPDATE jobs SET has_text = false WHERE id = %s", (site.ids["closed"],))
+    assert ok(site, f"/api/jobs/{site.ids['closed']}")["posting_read"] is False
+
+
 def test_a_closed_job_is_kept_and_marked(site):
     job = ok(site, f"/api/jobs/{site.ids['closed']}")
     assert job["closed"] is True and job["closed_at"]

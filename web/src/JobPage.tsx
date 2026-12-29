@@ -55,6 +55,9 @@ export function JobPage({ id }: { id: number | null }) {
           : "This job has no usable link."}
       </p>
       {job.closed && <p className="small">The employer has taken this job down, so it is kept here only as a record.</p>}
+      {job.posting_read === false && !job.closed && (
+        <p className="small">appa hasn't read this posting yet. What's here comes from its title, so check the level and the rest on the employer's page.</p>
+      )}
 
       <dl className="facts" aria-label="Facts">
         {facts.map((fact) => (

@@ -1,6 +1,8 @@
 """The poll loop: picking due sources, failures and re-probes, poll_runs, the queues, tags and the word list."""
 
+import dataclasses
 import sys
+import threading
 import types
 
 import httpx
@@ -200,6 +202,132 @@ def test_describe_puts_public_jobs_first(poller, pg, board, lst):
     assert [keys[i] for i in order] == ["greenhouse:1", "greenhouse:50"]
 
 
+def _posting(host: str, n: int, title: str = "Analyst") -> Listing:
+    """A listing on a given host."""
+    return Listing(company="Acme", title=title, url=f"https://{host}/job/{n}", ats="fakeats", ats_job_id=f"{host}:{n}")
+
+
+def _due_urls(poller) -> list[str]:
+    """The links the describe queue picks next, in order."""
+    from appa.poller import describe
+
+    return [j["url"] for j in describe.due(poller.pool, poller.settings, poller.clock())]
+
+
+def test_describe_takes_titles_that_say_entry_first(poller, pg, board):
+    sid = add_board(pg)
+    titles = ["Senior Analyst", "Analyst", "Analyst I", "Analyst III", "Analyst, New Grad"]
+    board.jobs["acme"] = [_posting(f"h{i}.example", i, title) for i, title in enumerate(titles)]
+    read(poller, sid)
+    by_url = {j["url"]: j["title"] for j in jobs(pg).values()}
+    order = [by_url[u] for u in _due_urls(poller)]
+    assert set(order[:2]) == {"Analyst I", "Analyst, New Grad"}
+    assert order[2] == "Analyst"
+    assert set(order[3:]) == {"Senior Analyst", "Analyst III"}
+
+
+def test_describe_spreads_a_batch_over_hosts(poller, pg, board):
+    poller.settings.describe_per_host = 2
+    sid = add_board(pg)
+    # two companies on one Workday server take turns as one host
+    hosts = ["one.example"] * 5 + ["two.example"] * 1 + ["a.wd5.myworkdayjobs.com", "b.wd5.myworkdayjobs.com"] * 2
+    board.jobs["acme"] = [_posting(h, i) for i, h in enumerate(hosts)]
+    read(poller, sid)
+    picked = [u.split("/")[2] for u in _due_urls(poller)]
+    assert picked.count("one.example") == 2 and picked.count("two.example") == 1
+    assert sum(h.endswith(".wd5.myworkdayjobs.com") for h in picked) == 2
+    assert len({h.replace("b.wd5", "a.wd5") for h in picked[:3]}) == 3  # one from each host before a second
+
+
+def test_the_queue_and_the_limiter_agree_on_what_a_host_is(pg):
+    from urllib.parse import urlparse
+
+    from appa.poller import limits
+
+    urls = [
+        "https://nc.wd108.myworkdayjobs.com/nc_careers/job/X_1",
+        "https://ACME.wd5.MyWorkdayJobs.com/en-US/x",
+        "https://wd3.myworkdaysite.com/recruiting/acme/x",
+        "https://acme.wd3.myworkdaysite.com/x",
+        "https://notmyworkdayjobs.com/x",
+        "https://jpmc.fa.oraclecloud.com/x/job/1",
+        "https://job-boards.greenhouse.io/acme/jobs/1",
+    ]
+    with pg.connect() as c:
+        for url in urls:
+            got = c.execute(
+                f"SELECT {limits.pace_key_sql('u')} AS host FROM (SELECT %s::text AS u) t", (url,)
+            ).fetchone()
+            assert got["host"] == limits.pace_key(urlparse(url).hostname), url
+
+
+def test_describe_leaves_a_paused_host_alone(poller, pg, board):
+    sid = add_board(pg)
+    board.jobs["acme"] = [_posting("a.wd5.myworkdayjobs.com", 1), _posting("open.example", 2)]
+    read(poller, sid)
+    poller.limiter.pause("wd5.myworkdayjobs.com")
+    assert _due_urls(poller) == ["https://open.example/job/2"]
+
+
+@pytest.mark.parametrize("answer", ["paused", "429"])
+def test_being_told_to_slow_down_does_not_use_up_a_try(poller, pg, board, clock, monkeypatch, answer):
+    from appa.poller import limits
+
+    def slow_down(listing):
+        """The host is paused, or answers 429."""
+        if answer == "paused":
+            raise limits.HostPaused("paused")
+        request = httpx.Request("GET", listing.url)
+        raise httpx.HTTPStatusError("429", request=request, response=httpx.Response(429, request=request))
+
+    sid = add_board(pg)
+    monkeypatch.setitem(run.feeds.BOARDS, "fakeats", dataclasses.replace(board.feed, describe=slow_down))
+    board.jobs["acme"] = [gh(1)]
+    read(poller, sid)
+    for _ in range(poller.settings.describe_tries + 1):
+        assert poller.describe_queue() == 0
+        clock.advance(minutes=11)
+    assert jobs(pg)["greenhouse:1"]["describe_tries"] == 0
+    monkeypatch.setitem(run.feeds.BOARDS, "fakeats", board.feed)
+    board.texts[gh(1).url] = "Entry-level role."
+    assert poller.describe_queue() == 1
+
+
+def test_posting_text_is_fetched_while_sources_are_still_being_read(poller, pg, board, monkeypatch):
+    """A long read must not hold up the text of jobs already found: the slow board here only answers once
+    the first board's posting has been read."""
+
+    class Done(Exception):
+        """Ends the endless loop."""
+
+    described = threading.Event()
+    waited = []
+
+    def describe(listing):
+        """Note that a posting was read."""
+        described.set()
+        return "Requirements\n6+ years of experience."
+
+    def slow():
+        """A read that lasts until a posting was read (or 10 seconds)."""
+        waited.append(described.wait(10))
+        return []
+
+    def stop(_seconds):
+        """The loop rests only when nothing is left to read."""
+        raise Done
+
+    monkeypatch.setitem(run.feeds.BOARDS, "fakeats", dataclasses.replace(board.feed, describe=describe))
+    monkeypatch.setattr(poller, "sleep", stop)
+    add_board(pg, "acme"), add_board(pg, "slow")
+    board.jobs["acme"] = [gh(1, title="Analyst I")]
+    board.jobs["slow"] = slow
+    with pytest.raises(Done):
+        poller.loop()
+    assert waited == [True]
+    assert not [t for t in threading.enumerate() if t.name == "queues"]  # it stops with the loop
+
+
 def test_list_only_jobs_get_a_weekly_check_of_their_link(poller, pg, lst, web, clock):
     sid = add_list(pg)
     lst.rows = [gh(1), gh(2)]
@@ -328,7 +456,7 @@ def test_a_long_backlog_still_lets_the_queues_run(poller, pg, board, monkeypatch
         add_board(pg, f"co{i}")
     poller.settings.batch = 1
     queues = []
-    monkeypatch.setattr(poller, "describe_queue", lambda: queues.append("describe"))
+    monkeypatch.setattr(poller, "describe_queue", lambda: len(queues.append("describe") or queues))
     assert len(poller.round(max_time=timedelta(0))) == 1  # one batch, then the queues
     assert queues == ["describe"]
     assert len(poller.round()) == 2  # without a time cap, everything due

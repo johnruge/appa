@@ -34,7 +34,7 @@ in the description -> prose.
 | Value | When |
 |---|---|
 | `new_grad` | Aimed at people just out of school: "new grad", "recent graduate", "university/campus graduate", "class of 2026/2027", "graduating in", "early career(s)", "early professional", "fresh grad", "Graduate Software Engineer", "Graduate ... Trainee", "Trader Graduate", a graduate or early-career program for graduates. Or it explicitly asks for 0 years ("0 years", "0-1 years", "no experience required"). A wider range that starts at 0 ("0-2", "0-5 years") is `entry`; "up to N years" above 2 sets no minimum. |
-| `entry` | Says "entry level" / "entry-level" / "junior" / "Jr", or the title is rung I/1 (e.g. "Engineer I", "Analyst 1", "Biller I", "Account Manager, Level 1"), or the minimum required experience is 1 to 2 years. |
+| `entry` | Says "entry level" / "entry-level" / "junior" / "Jr", or the title is rung I/1 (e.g. "Engineer I", "Analyst 1", "Biller I", "Account Manager, Level 1"; not "Supervisor I", "Engineering Manager I" or "Superintendent I", who lead people or projects: the years asked decide), or the minimum required experience is 1 to 2 years. |
 | `intern` | Intern, internship, co-op, working student, summer analyst/associate programs for students. |
 | `mid` | Minimum required experience is 3 to 5 years, or the title says rung II/III ("Engineer III", "Assembler 2", "Expert III"), mid-level, or "intermediate". Roman rungs count after any word; digit rungs only after a role word or "Level". Not rungs: "Tier I/II", "Phase II", "Title I", "JTAC-I", "I&C", "Site 4", "2nd shift", "4 day week", "(2-4 YOE)". |
 | `senior` | Minimum required experience is 6 or more years, or the title says senior, Sr, staff, principal, distinguished, director, VP, head of, chief, lead (as a role: "Partnerships Lead", "Tech Lead"), or level IV+. |
@@ -67,7 +67,7 @@ grad, entry, mid and senior). Bands: 0 years new grad, 1-2 entry, 3-5 mid, 6+ se
 | `country`, `region` | ISO alpha-2, US state code | From the location when it names one country (and one state). |
 | `places` | `US`, `US-NY`, `US-NY/New York`, `GB/London` | Every country, U.S. state and city the location lists, so a job in "San Francisco; New York" is in both. Places in a country the source's field, title or text contradicts are left out. |
 | `job_type` | `full_time` / `part_time` / `contract` / `internship` / `temporary` / `unknown` | ATS field or explicit wording. |
-| `family` | see below | The kind of work, from the title (description only to break ties). |
+| `family` | see below | The kind of work, from the title (description only to break ties: a plain "Engineering Manager" is software or engineering by what the posting talks about, and `other` until it is read). |
 | `salary_min`, `salary_max`, `salary_currency` | yearly numbers | The posted range. Hourly x 2080, monthly x 12. |
 | `deadline` | date | An explicit "apply by" / "applications close" date. |
 | `start_date` | text as written | "June 2027", "Summer 2027". |
@@ -121,7 +121,8 @@ Jobright, Simplify). The page shows facts, short quotes and the link. Descriptio
     `places` values: any of them), `country` and `region` (a job in that country or U.S. state, by `places`),
     `job_type`, `family`, `salary_min`, `deadline_within` (days), `hide_reposts`, `cursor`, `limit`
     (at most 50). Returns `{jobs, next_cursor, reading, total_estimate}`.
-  - `/api/jobs/{id}`: one job with its evidence, both dates, sources and when it was last checked.
+  - `/api/jobs/{id}`: one job with its evidence, both dates, sources and when it was last checked, and
+    `posting_read`: false while appa has only the title (the page then says "Not read yet", not "Not stated").
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.
   - `/api/places`: every place with live jobs and its count, most first (reused for 5 minutes).
   - `/api/stats`: jobs live, new today, sources read in the last day, last read time.

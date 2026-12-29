@@ -1,7 +1,8 @@
 """Level: who the job is for (new grad, entry, intern, mid, senior), from the title, source labels and years.
 
 Order: intern words in the title, then senior words, then new-grad and entry words (an entry title that
-asks for 3+ years is `mixed`), then rungs (I entry, II-III mid, IV+ senior); then required years; then the source's own
+asks for 3+ years is `mixed`), then rungs (I entry, II-III mid, IV+ senior; but "Supervisor I" and "Engineering
+Manager I" lead people, so their "I" says nothing); then required years; then the source's own
 label; then explicit wording in the text ("new grads welcome"). Title words are read by family:
 "Lead Cashier", "Staff Nurse", "Senior Living" and "Associate" alone are not levels.
 
@@ -92,6 +93,15 @@ NOT_RUNG_BEFORE = re.compile(
     r"pope|edward|james|william|elizabeth|world|grade|step|band|dsm|crew|team|appendix|article|volume|vol)\W*$",
     re.I,
 )
+# "Engineering Manager I", "Supervisor I", "Project Superintendent 1": the first rung of running a team or a
+# project, usually after years of doing the work, so it isn't read as entry level. The years asked decide.
+LEADER_RUNG_1 = re.compile(
+    r"\b(manager|mgr|supervisor|superintendent|foreman|forewoman|foreperson)\s*,?\s*[-:(]?\s*(?:(?:level|lvl)\s*|L)?"
+    r"(?:I|1)\b(?:\s*/\s*(?:II|2)\b)?",
+    re.I,
+)
+# Managers of accounts, cases or a product rather than of people: their "I" is a beginner's rung.
+NOT_LEADER = re.compile(r"\b(?:account|relationship|success|case|product)\s+(?:manager|mgr)\b", re.I)
 # Roman "I" and "V" are words in other places: "Can I", "V-Neck"; and "IV" at the start is intravenous.
 NOT_RUNG_FIRST = re.compile(r"^\s*(?:iv|i|v)\b", re.I)
 # Level words in the body text that say who the job is for.
@@ -170,6 +180,8 @@ def rung(title: str) -> tuple[int, str] | None:
 def title_level(title: str) -> tuple[str | None, str]:
     """The level the title alone states, and the words that said it."""
     t = _clean(title)
+    if not NOT_LEADER.search(t):
+        t = LEADER_RUNG_1.sub(r"\1", t)
     m = INTERN.search(t)
     if m and not INTERN_MANAGER.search(t):
         return "intern", m.group(0)

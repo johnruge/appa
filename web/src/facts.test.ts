@@ -28,3 +28,18 @@ test("evidence goes with its fact, and the rest is kept", () => {
   expect(by.Experience?.value).toBe("Not stated");
   expect(other.map((e) => e.tag)).toEqual(["something_new"]);
 });
+
+test("a posting that hasn't been read is never said to leave something out", () => {
+  const values = (j: JobDetail) => Object.fromEntries(jobFacts(j).facts.map((f) => [f.label, f.value]));
+  const bare: JobDetail = { ...job, sponsorship: "unknown", workplace: "unknown", deadline: null, start_date: null, start_immediately: false };
+  const unread = values({ ...bare, posting_read: false });
+  for (const label of ["Experience", "Visa", "Citizenship", "Clearance", "Workplace", "Job type", "Salary", "Apply by", "Start"]) {
+    expect(unread[label], label).toBe("Not read yet");
+  }
+  expect(unread.Level).toBe("Entry"); // what the title says is still shown
+  const read = values({ ...bare, posting_read: true });
+  expect(Object.values(read)).not.toContain("Not read yet");
+  expect(read.Experience).toBe("Not stated");
+  expect(read.Salary).toBe("Not posted");
+  expect(values({ ...job, posting_read: false }).Visa).toBe(values(job).Visa); // a source's own label counts
+});
