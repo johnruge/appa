@@ -83,7 +83,7 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
 
 
 def _told_to_wait(e: Exception) -> bool:
-    """Whether a fetch failed only because the host wants fewer requests (429, or its pause isn't over)."""
+    """Whether a fetch failed only because of the host: a 429, a browser check, or its pause isn't over."""
     return isinstance(e, limits.HostPaused) or (isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429)
 
 

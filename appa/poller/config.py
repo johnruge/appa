@@ -67,8 +67,16 @@ class Settings:
     host_gaps: tuple[tuple[str, float], ...] = HOST_GAPS
     min_pause: timedelta = timedelta(minutes=10)  # after a 429 or 403 from a host
     max_pause: timedelta = timedelta(hours=6)  # a Retry-After longer than this is cut to this
+    # How long a host that shows a browser check is left alone: after the first, the second in a row, and so on.
+    challenge_pauses: tuple[timedelta, ...] = (
+        timedelta(minutes=10), timedelta(hours=1), timedelta(hours=6), timedelta(days=1), timedelta(weeks=1),
+    )  # fmt: skip
+    challenge_try: timedelta = timedelta(minutes=3)  # then one request may be out at a time, for at most this long
+    pause_spread: timedelta = timedelta(minutes=5)  # a paused host's sources come back over this long, not at once
     describe_batch: int = 100  # posting texts fetched per pass of the queue
-    describe_per_host: int = 5  # of those, at most this many from one host, so a slow host doesn't hold up the rest
+    # Of those, at most this many from one host, so a slow host doesn't hold up the rest. At Workday's gap of 2 seconds
+    # 15 make a pass last about half a minute, and the points and re-tag queues wait that long for their next turn.
+    describe_per_host: int = 15
     describe_tries: int = 4  # attempts before a job's text is given up on
     check_batch: int = 50  # direct link checks per round
     check_every: timedelta = timedelta(days=7)

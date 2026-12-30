@@ -5,8 +5,9 @@ own, so they keep going while a long backlog of sources is read, and so do the r
 Every source has its own clock (`sources.next_poll_at`, `poll_every`). Picking a source leases it (pushes
 next_poll_at forward) inside a SKIP LOCKED update, so several poller processes never read the same source at
 once. A failed read is retried a couple of times with backoff; failures in a row push the next read further
-out, and after `disable_after` of them the source is set aside and re-probed weekly. Every read is recorded
-in poll_runs with its counts and an error class (never a response body).
+out, and after `disable_after` of them the source is set aside and re-probed weekly. A read refused because its
+host is paused isn't a failure: it waits for the end of the pause. Every read is recorded in poll_runs with its
+counts and an error class (never a response body).
 """
 
 from __future__ import annotations
@@ -60,6 +61,10 @@ def _quietly(work: Callable, failed, *args):
         return failed
 
 
+# Error classes that say nothing about the source itself: its host is left alone for a while (limits.py).
+HOST_WAITS = ("paused", "challenge")
+
+
 class Skipped(Exception):
     """The source can't be read in this process (its API key isn't set)."""
 
@@ -82,8 +87,12 @@ def set_user_agent(contact: str | None) -> str:
 
 def error_class(e: BaseException) -> str:
     """A short, body-free name for what went wrong (stored in poll_runs and sources.last_error)."""
+    if isinstance(e, limits.Challenged):
+        return "challenge"
     if isinstance(e, limits.HostPaused):
         return "paused"
+    if isinstance(e, http.NoAddress):
+        return "no_address"
     if isinstance(e, http.BlockedURL):
         return "blocked"
     if isinstance(e, httpx.HTTPStatusError):
@@ -251,7 +260,7 @@ class Poller:
                 )
             return None
         except Exception as e:  # any failure of one source is recorded, never fatal to the loop
-            return self._failed(source, started, error_class(e))
+            return self._failed(source, started, error_class(e), getattr(e, "left", 0))
         try:
             saved = self._save(source, started, listings, complete)
         except Exception as e:
@@ -284,16 +293,17 @@ class Poller:
                     raise
         raise AssertionError("unreachable")
 
-    def _failed(self, source: dict, started: datetime, cls: str) -> dict:
-        """Record a failed read and schedule the next try (backoff; set aside after many failures)."""
+    def _failed(self, source: dict, started: datetime, cls: str, left: float = 0) -> dict:
+        """Record a failed read and schedule the next try: when the host's pause ends, `left` seconds from now, or
+        with backoff (set aside after many failures)."""
         s = self.settings
         now = self.clock()
-        failures = source["failures"] + (0 if cls == "paused" else 1)
+        failures = source["failures"] + (0 if cls in HOST_WAITS else 1)
         enabled = source["enabled"] and failures < s.disable_after
         if failures >= s.disable_after:  # set aside: re-probed weekly, even when the host was only paused
             wait = s.reprobe_every
-        elif cls == "paused":
-            wait = s.min_pause
+        elif cls in HOST_WAITS:
+            wait = timedelta(seconds=left) + s.pause_spread * random.random()
         else:
             wait = min(source["poll_every"] * 2 ** (failures - 1), s.max_backoff)
         with self.pool.connection() as conn:

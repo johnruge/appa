@@ -53,6 +53,13 @@ better route. Whole descriptions are never shown, from any source: only short qu
 - **Lists and feeds** (GitHub new-grad repos, RSS boards, Hacker News): one file or feed per run.
   Most are `discovery_only`: their links feed board discovery.
 
+## Sites that show a browser check
+
+Some sites answer the poller with a browser check ("enable JavaScript and cookies to continue") instead of the jobs.
+appa doesn't try to get past it: it leaves the whole server alone for 10 minutes, and when the next answer is a check
+again for 1 hour, then 6 hours, a day, and a week from then on. After each pause one single request finds out whether
+the site lets appa in; if it does, reading goes on by itself, and none of the boards there count as failing.
+
 ## Finding boards: appa/feeds/discover.py
 
 `python -m appa.feeds.discover --sqlite data/appa.sqlite` gathers candidate boards and checks each one
