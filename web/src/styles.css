@@ -122,8 +122,22 @@ details summary { cursor: pointer; width: fit-content; }
 button.word { font: inherit; letter-spacing: normal; text-transform: none; text-align: left; color: var(--ink);
   text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--rule); text-underline-offset: 0.25em; }
 button.word:hover, button.word[aria-expanded="true"] { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
-.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 1.25rem; margin: 0.625rem 0 0; }
+/* The × stays on the line of the words it takes off. */
+.part { white-space: nowrap; }
+.part .word { white-space: normal; }
+.arrow { width: 0.5em; height: 0.3em; margin-left: 0.3em; vertical-align: 0.15em; fill: none; stroke: var(--muted); stroke-width: 1.5;
+  stroke-linecap: round; stroke-linejoin: round; }
+.word:hover .arrow, .word[aria-expanded="true"] .arrow { stroke: var(--accent); }
+.word[aria-expanded="true"] .arrow { transform: rotate(180deg); }
+.part .off { min-width: 1.625rem; margin: 0 -0.4375rem 0 -0.125rem; font-family: var(--sans); font-size: 1rem; letter-spacing: 0; text-decoration: none; color: var(--muted); }
+.part .off:hover { color: var(--accent); }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 1rem; margin: 0.75rem 0 0; }
+/* These read as what they are: a boxed button, and quiet links. */
+.filter-bar .more, .filter-bar .reset, .choices .rest { font-size: 0.8125rem; letter-spacing: 0; text-transform: none; }
+.filter-bar .more { padding: 0.3125rem 0.75rem; border: 1px solid var(--rule); text-decoration: none; white-space: nowrap; }
+.filter-bar .more:hover, .filter-bar .more[aria-expanded="true"] { border-color: var(--ink); }
 .filter-bar .reset { color: var(--muted); }
+.filter-bar .reset:hover { color: var(--ink); }
 .choices { margin-top: 0.75rem; padding: 0.75rem 0 1rem; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); font-size: 0.8125rem; }
 .kinds { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-bottom: 0.875rem; }
 .kinds button { font-size: 0.8125rem; letter-spacing: normal; text-transform: none; text-decoration: none; color: var(--muted); }
@@ -281,6 +295,7 @@ noscript .fallback { max-width: 70.5rem; margin: 0 auto; padding: 0 1.25rem 2rem
   button.chip { min-height: 36px; }
   .filter-bar button, .kinds button { min-width: 0; min-height: 36px; }
   .top .theme { width: 44px; height: 44px; margin: -0.75rem -0.8rem; } /* the margins keep the bar its usual height */
+  .part .off { min-width: 2.25rem; min-height: 2.25rem; margin: -0.5rem -0.625rem -0.5rem -0.375rem; }
   button.word { min-width: 0; min-height: 0; } /* they flow in the sentence, which has tall lines for fingers */
   .apply-button, .pager a { min-height: 44px; }
   .pager a { min-width: 44px; }
@@ -319,7 +334,7 @@ column names and the page links stay where they are. The table never gets shorte
   .board .intro h1 { margin: 0; }
   /* "More filters" sits beside the sentence, and the choices open under both. */
   .filter-box { margin-top: 1.125rem; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 1.5rem; }
-  .sentence { font-size: 1.25rem; }
+  .sentence { font-size: 1.1875rem; } /* the whole default sentence and its button fit on one line */
   .filter-bar { margin: 0; }
   .choices { grid-column: 1 / -1; }
   .results, .results[aria-busy="true"] { flex: 1 1 0px; min-height: 22rem; margin-top: 1.125rem; display: flex; flex-direction: column; }

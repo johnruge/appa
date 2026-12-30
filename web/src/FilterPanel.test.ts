@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { FilterPanel, type Kind, lastMonths, sentence } from "./FilterPanel.tsx";
+import { FilterPanel, type Kind, lastMonths, sentence, without } from "./FilterPanel.tsx";
 import { readFilters } from "./filters.ts";
 
 type Facets = Parameters<typeof FilterPanel>[0]["facets"];
@@ -29,6 +29,25 @@ test("the sentence says every filter in use, and long lists are cut", () => {
     "New grad, entry-level and 2 more jobs in software, legal and healthcare, in New York, NY or California, dropped in the last 3 months");
   expect(said("?sponsorship=yes&workplace=remote,hybrid&job_type=full_time&salary_min=80000&citizenship=not_mentioned&clearance=not_mentioned"))
     .toContain(", explicitly sponsors visas, remote or hybrid, full time, $80,000+ a year, open to all citizenships");
+});
+
+test("what someone set has an × in the sentence; the rest has an arrow", () => {
+  expect(panel("")).not.toContain("Remove: ");
+  expect(panel("").match(/class="arrow"/g)).toHaveLength(4);
+  const html = panel("?family=software&place=US-CA&workplace=remote");
+  expect([...html.matchAll(/aria-label="Remove: ([^"]*)"/g)].map((m) => m[1])).toEqual(["software", "California", "remote"]);
+  expect(html.match(/class="arrow"/g)).toHaveLength(2); // level and dropped, which are changed and never taken off
+  expect(html).toContain("More filters · 1 on");
+});
+
+test("taking one filter off leaves the others", () => {
+  const f = readFilters("?family=software&place=US-CA&sponsorship=yes&workplace=remote&job_type=full_time&salary_min=80000&citizenship=required&clearance=required&level=intern&window=week");
+  const left = (kind: Kind) => sentence(without(f, kind) ?? f).slice(4).map((p) => p.kind);
+  const extra: Kind[] = ["visa", "workplace", "type", "pay", "citizenship"];
+  for (const kind of extra) expect(left(kind)).toEqual(extra.filter((k) => k !== kind));
+  expect(without(f, "field")).toEqual({ ...f, family: [] });
+  expect(without(f, "place")).toEqual({ ...f, place: [], country: "", region: "" });
+  expect([without(f, "level"), without(f, "window"), without(readFilters(""), "field"), without(readFilters(""), "place")]).toEqual([null, null, null, null]);
 });
 
 test("only one kind of choice shows at a time", () => {

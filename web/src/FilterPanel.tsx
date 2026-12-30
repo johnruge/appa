@@ -1,6 +1,8 @@
 // The filters as one sentence: "New grad and entry-level jobs in any field, anywhere, dropped in the last 3 months."
 // Each underlined part opens its own choices under the sentence, one kind at a time, so nobody meets every filter at once.
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+// A part someone has set has an × that takes it off; the others have an arrow, which says there is something to open.
+import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { Facets, Level } from "./api.ts";
 import {
   changed, DEFAULT_WINDOW, DEFAULTS, FAMILIES, type Filters, isDay, isMonth, isRange, JOB_TYPES, LEVELS, openToAll, SPONSORSHIP,
@@ -93,6 +95,21 @@ export function sentence(f: Filters): Part[] {
   return out;
 }
 
+/** The view without one kind of filter. Level and Dropped always say something, so they are changed, not taken off. */
+export function without(f: Filters, kind: Kind): Filters | null {
+  const off: Partial<Record<Kind, Partial<Filters>>> = {
+    field: { family: [] },
+    place: { place: [], country: "", region: "" },
+    visa: { sponsorship: [] },
+    workplace: { workplace: [] },
+    type: { jobType: [] },
+    pay: { salaryMin: null },
+    citizenship: { citizenship: "", clearance: "" },
+  };
+  const set = kind === "field" ? f.family.length > 0 : kind === "place" ? Boolean(f.place.length || f.region || f.country) : true;
+  return off[kind] && set ? { ...f, ...off[kind] } : null;
+}
+
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
@@ -111,6 +128,13 @@ export function FilterPanel({ filters: f, facets, places = [], set, start }: Pro
   const flip = (kind: Kind) => setOpen(open === kind ? null : kind);
   const used = new Set(sentence(f).slice(4).map((p) => p.kind));
 
+  /** Take a filter off. The × goes with it, so the focus moves to its words, or to More filters when those go too. */
+  function takeOff(e: MouseEvent<HTMLButtonElement>, rest: Filters) {
+    const words = e.currentTarget.previousElementSibling as HTMLElement | null;
+    flushSync(() => set(rest)); // drawn at once, so it's known whether the words are still there
+    (words?.isConnected ? words : more.current)?.focus();
+  }
+
   // Escape closes the choices from anywhere in them, and puts the focus back where they are opened.
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -128,20 +152,29 @@ export function FilterPanel({ filters: f, facets, places = [], set, start }: Pro
   return (
     <section ref={box} className="filter-box" aria-label="Filters">
       <p className="sentence">
-        {sentence(f).map((part) => (
-          <span key={part.kind}>
-            {part.before}
-            <button type="button" className="word" aria-expanded={open === part.kind} aria-controls="filter-choices"
-              title={`Change: ${KINDS.find((k) => k.kind === part.kind)?.label.toLowerCase()}`} onClick={() => flip(part.kind)}>
-              {part.words}
-            </button>
-          </span>
-        ))}
+        {sentence(f).map((part) => {
+          const rest = without(f, part.kind);
+          return (
+            <span key={part.kind}>
+              {part.before}
+              <span className="part">
+                <button type="button" className="word" aria-expanded={open === part.kind} aria-controls="filter-choices"
+                  title={`Change: ${KINDS.find((k) => k.kind === part.kind)?.label.toLowerCase()}`} onClick={() => flip(part.kind)}>
+                  {part.words}
+                  {!rest && <Arrow />}
+                </button>
+                {rest && (
+                  <button type="button" className="off" aria-label={`Remove: ${part.words}`} title="Remove" onClick={(e) => takeOff(e, rest)}>×</button>
+                )}
+              </span>
+            </span>
+          );
+        })}
         .
       </p>
       <p className="filter-bar">
-        <button ref={more} type="button" aria-expanded={open !== null} aria-controls="filter-choices" onClick={() => setOpen(open ? null : "visa")}>
-          {open ? "Done" : "More filters"}
+        <button ref={more} type="button" className="more" aria-expanded={open !== null} aria-controls="filter-choices" onClick={() => setOpen(open ? null : "visa")}>
+          {open ? "Done" : `More filters${used.size ? ` · ${used.size} on` : ""}`}
         </button>
         {changed(f) && (
           <button type="button" className="reset" onClick={() => set({ ...DEFAULTS, q: f.q, levelWords: f.levelWords })}>Reset</button>
@@ -168,6 +201,11 @@ export function FilterPanel({ filters: f, facets, places = [], set, start }: Pro
     </section>
   );
 }
+
+/** The small arrow after words that open something; it turns over while they are open. */
+const Arrow = () => (
+  <svg className="arrow" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
+);
 
 /** The choices of one kind of filter. */
 function Choices({ kind, f, facets, places, set }: { kind: Kind; f: Filters; facets: Facets | null; places: Place[]; set: (next: Filters) => void }) {
