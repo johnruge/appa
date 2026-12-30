@@ -154,7 +154,9 @@ function settle() {
 }
 
 /** A button with a list under it. The list closes on Escape, on a click elsewhere, and when the focus moves on. */
-function Opener({ label, button, open, onClose, children }: { label: string; button: ReactNode; open: boolean; onClose: () => void; children: ReactNode }) {
+export function Opener({ label, button, open, onClose, end = false, children }: {
+  label: string; button: ReactNode; open: boolean; onClose: () => void; end?: boolean /* lined up with the button's right side */; children: ReactNode;
+}) {
   const box = useRef<HTMLSpanElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -200,7 +202,7 @@ function Opener({ label, button, open, onClose, children }: { label: string; but
   return (
     <span ref={box} className="opener" onBlur={left}>
       {button}
-      {open && <div ref={list} className="popover" role="dialog" aria-label={label}>{children}</div>}
+      {open && <div ref={list} className={end ? "popover flush" : "popover"} role="dialog" aria-label={label}>{children}</div>}
     </span>
   );
 }
