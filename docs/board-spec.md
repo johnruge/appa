@@ -119,8 +119,9 @@ Jobright, Simplify). The page shows facts, short quotes and the link. Descriptio
     `2026-12-27` or a range `2026-12-01..2026-12-27`; a past month, day or range includes jobs that
     closed since; the page defaults to `90d`), `sponsorship`, `citizenship`, `clearance`, `workplace`, `place` (comma list of
     `places` values: any of them), `country` and `region` (a job in that country or U.S. state, by `places`),
-    `job_type`, `family`, `salary_min`, `deadline_within` (days), `hide_reposts`, `cursor`, `limit`
-    (at most 50). Returns `{jobs, next_cursor, reading, total_estimate}`.
+    `job_type`, `family`, `salary_min`, `deadline_within` (days), `hide_reposts`, `limit`
+    (at most 50), and `cursor` (the last page's `next_cursor`) or `page` (1 to 200, what the site's numbered pages use;
+    new jobs shift them, so a program should follow the cursor). Returns `{jobs, next_cursor, reading, total_estimate}`.
   - `/api/jobs/{id}`: one job with its evidence, both dates, sources and when it was last checked, and
     `posting_read`: false while appa has only the title (the page then says "Not read yet", not "Not stated").
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.

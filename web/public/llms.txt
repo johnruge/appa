@@ -26,7 +26,8 @@ Newest first. Every parameter is optional. Lists are comma-separated (level=new_
 - salary_min: a yearly amount; keeps jobs whose posted pay reaches it.
 - deadline_within: days; keeps jobs whose posting gives an application deadline that soon.
 - hide_reposts: true hides jobs the company closed and posted again within 30 days.
-- limit: jobs per page, at most 50. cursor: the next_cursor from the last page.
+- limit: jobs per page, at most 50. cursor: the next_cursor from the last page; use it to read on without gaps or repeats.
+- page: a page by its number, 1 to 200, instead of cursor. New jobs push older ones onto later pages, so prefer cursor.
 
 A bad value answers 400 with a message saying what is allowed.
 

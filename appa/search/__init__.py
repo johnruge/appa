@@ -1,7 +1,7 @@
 """Title search and filters for the job board (see docs/board-spec.md).
 
     read(q) -> Reading                 how a title query is understood (pure, no database)
-    find(conn, Query) -> Page          one page of public jobs, newest first, keyset-paginated
+    find(conn, Query) -> Page          one page of public jobs, newest first, by cursor or by number
     facets(conn, Query) -> dict        counts per level, family, sponsorship, workplace, job type
     refresh_words(conn) -> int         rebuild the typo dictionary (the poller calls it after reads)
 

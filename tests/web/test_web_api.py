@@ -77,6 +77,8 @@ def test_jobs_pages_follow_the_cursor_without_gaps_or_repeats(site):
             break
     assert pages == 4
     assert len(seen) == len(set(seen)) and set(seen) == LIVE_PUBLIC
+    numbered = [names(site, ok(site, "/api/jobs", limit="5", page=str(n))["jobs"]) for n in range(1, 6)]
+    assert sum(numbered, []) == seen and numbered[4] == []  # the same order by number, and nothing past the end
 
 
 @pytest.mark.parametrize(
@@ -91,6 +93,10 @@ def test_jobs_pages_follow_the_cursor_without_gaps_or_repeats(site):
         ({"window": "2026-02-30"}, "window date is not a real date"),
         ({"cursor": "not a cursor"}, "cursor is not valid"),
         ({"cursor": "AAAA"}, "cursor is not valid"),
+        ({"page": "0"}, "page must be between 1 and 200"),
+        ({"page": "201"}, "page must be between 1 and 200"),
+        ({"page": "two"}, "page must be a whole number"),
+        ({"page": "2", "cursor": "fDc"}, "use page or cursor, not both"),
         ({"country": "USA"}, "country must be a two-letter code"),
         ({"place": "new york"}, "place must be a country"),
         ({"place": "US-NY/<script>"}, "place must be a country"),

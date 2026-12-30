@@ -31,6 +31,7 @@ describe("readFilters", () => {
       place: ["US-NY/New York", "GB", "US-CA"],
       country: "US",
       region: "NY",
+      page: 1,
     });
   });
 
@@ -118,6 +119,7 @@ describe("addressQuery", () => {
         window: "1d",
         country: "US",
         region: "CA",
+        page: 12,
       },
     ];
     for (const f of views) expect(readFilters(addressQuery(f))).toEqual(f);
@@ -131,18 +133,19 @@ describe("apiParams", () => {
     expect(addressQuery({ ...DEFAULTS, window: "all" })).toBe("?window=all");
   });
 
-  test("sends no level when every level is wanted, and the cursor when paging", () => {
-    const p = apiParams({ ...DEFAULTS, levels: [], q: "nurse" }, "abc");
+  test("sends no level when every level is wanted, and the page after the first", () => {
+    const p = apiParams({ ...DEFAULTS, levels: [], q: "nurse", page: 3 });
     expect(p.get("level")).toBeNull();
     expect(p.get("q")).toBe("nurse");
-    expect(p.get("cursor")).toBe("abc");
+    expect(p.get("page")).toBe("3");
+    expect(apiParams(DEFAULTS).has("page")).toBe(false);
   });
 
   test("uses only the API's parameter names", () => {
     const p = apiParams(readFilters("?q=x&level=mid&window=7d&sponsorship=no&citizenship=not_mentioned&clearance=not_mentioned" +
       "&workplace=onsite&job_type=contract&family=legal&salary_min=1&deadline_within=2&hide_reposts=1&level_words=0&country=US&region=TX"));
     const allowed = ["q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "country", "region",
-      "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words", "cursor", "limit"];
+      "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words", "page", "limit"];
     for (const name of p.keys()) expect(allowed).toContain(name);
     expect([...p.keys()]).toHaveLength(15);
   });
@@ -153,7 +156,13 @@ test("toggle adds and removes", () => {
   expect(toggle(["a", "b"], "a")).toEqual(["b"]);
 });
 
-test("changed ignores the search words", () => {
-  expect(changed({ ...DEFAULTS, q: "nurse" })).toBe(false);
+test("changed ignores the search words and the page", () => {
+  expect(changed({ ...DEFAULTS, q: "nurse", page: 4 })).toBe(false);
   expect(changed({ ...DEFAULTS, workplace: ["remote"] })).toBe(true);
+});
+
+test("a page in the address must be a whole number the server numbers, or it is page 1", () => {
+  expect(readFilters("?page=7").page).toBe(7);
+  for (const bad of ["0", "-1", "201", "1.5", "two", ""]) expect(readFilters(`?page=${bad}`).page, bad).toBe(1);
+  expect(addressQuery({ ...DEFAULTS, page: 2 })).toBe("?page=2");
 });

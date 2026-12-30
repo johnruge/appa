@@ -33,6 +33,7 @@ WINDOW_HELP = (
 )
 MAX_RANGE_DAYS = 3660
 MAX_LIMIT = 50
+MAX_PAGE = 200  # numbered pages reach as far as the count does (engine.COUNT_CAP jobs); cursors have no end
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only (\d also takes other scripts' digits)
 _MONTH = re.compile(r"[0-9]{4}-[0-9]{2}")
 _RANGE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})\.\.([0-9]{4}-[0-9]{2}-[0-9]{2})")
@@ -138,7 +139,8 @@ class Query:
     salary_min: int | None = None  # yearly; jobs whose posted range reaches it
     deadline_within: int | None = None  # days: jobs whose apply-by date is today or within this many days
     hide_reposts: bool = False
-    cursor: str | None = None
+    cursor: str | None = None  # where the last page ended; or
+    page: int = 1  # a page by its number, for people. New jobs shift numbered pages, so reading everything needs cursor
     limit: int = MAX_LIMIT
     use_level_words: bool = True  # False when the person removed the level chip the query's words made
     day: date | None = field(default=None, init=False)  # the window's day, when it is a date
@@ -203,6 +205,10 @@ class Query:
         set_(self, "deadline_within", _int("deadline_within", self.deadline_within, 0, 366))
         limit = _int("limit", self.limit, 1, MAX_LIMIT)
         set_(self, "limit", MAX_LIMIT if limit is None else limit)
+        page = _int("page", self.page, 1, MAX_PAGE)
+        set_(self, "page", 1 if page is None else page)
+        if self.cursor and self.page > 1:
+            raise BadQuery("use page or cursor, not both")
         set_(self, "hide_reposts", bool(self.hide_reposts))
         set_(self, "use_level_words", bool(self.use_level_words))
         if self.cursor:

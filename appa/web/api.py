@@ -35,7 +35,7 @@ FILTERS = (
     "q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "country", "region",
     "place", "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words",
 )  # fmt: skip
-PAGING = ("cursor", "limit")
+PAGING = ("cursor", "page", "limit")
 MAX_PARAMS = 30
 MAX_VALUE = 500  # characters in one parameter (q itself is capped lower by the search)
 MAX_SNIPPET = 400  # characters of an evidence quote
@@ -108,6 +108,7 @@ def _build(params: dict[str, str]) -> Query:
         hide_reposts=_flag(params, "hide_reposts", False),
         use_level_words=_flag(params, "level_words", True),
         cursor=params.get("cursor"),
+        page=params.get("page"),
         limit=params.get("limit"),
     )
 

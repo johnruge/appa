@@ -14,7 +14,12 @@ export const LEVEL_NAMES: Record<Level, string> = {
 };
 
 const WORKPLACE_NAMES: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site", unknown: "Not stated" };
-const SPONSORSHIP_NAMES: Record<string, string> = { yes: "Sponsors visas", no: "No sponsorship", unknown: "Not stated" };
+const SPONSORSHIP_NAMES: Record<string, string> = {
+  unknown: "Not stated",
+  yes: "Explicitly sponsors visas",
+  no: "Explicitly doesn't sponsor visas",
+};
+const ROW_SPONSORSHIP: Record<string, string> = { yes: "sponsors visas", no: "doesn't sponsor visas" }; // a row has less room
 const JOB_TYPE_NAMES: Record<string, string> = {
   full_time: "Full time",
   part_time: "Part time",
@@ -159,7 +164,7 @@ export function rowFacts(job: Job, now: Date = new Date()): { where: string; wor
     terms: [
       rowLevel(job),
       formatYears(job.years_min, job.years_max),
-      job.sponsorship === "unknown" ? "" : sponsorshipName(job.sponsorship).toLowerCase(),
+      ROW_SPONSORSHIP[job.sponsorship] ?? "",
       formatSalary(job.salary_min, job.salary_max, job.salary_currency),
     ]
       .filter(Boolean)

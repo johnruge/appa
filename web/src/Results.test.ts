@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import type { Job } from "./api.ts";
 import { Results } from "./BoardPage.tsx";
+import { pageCount, pageNumbers } from "./Pager.tsx";
 import type { Board } from "./useBoard.ts";
 
 const job: Job = {
@@ -13,20 +14,47 @@ const job: Job = {
   start_date: null, start_immediately: false, posted_at: null, first_seen_at: null, dropped_at: null,
   closed_at: null, repost_of: null, reposted: false, closed: false,
 };
-const base: Board = { jobs: [], cursor: null, reading: null, total: null, loading: false, problem: "", scrollY: 0 };
+const base: Board = { jobs: [], reading: null, total: null, loading: false, problem: "", scrollY: 0 };
 
 /** The list's markup for a board state. */
-function list(board: Partial<Board>): string {
-  const props = { board: { ...base, ...board }, now: new Date(), remember: () => {}, more: () => {}, again: () => {} };
+function list(board: Partial<Board>, page = 1): string {
+  const props = {
+    board: { ...base, ...board }, now: new Date(), remember: () => {}, again: () => {}, page,
+    address: (n: number) => `/?page=${n}`, onTurn: () => {},
+  };
   return renderToStaticMarkup(createElement(Results, props));
 }
 
-test("a next page that fails says so at the end of the list, after the jobs", () => {
-  const html = list({ jobs: [job], cursor: "abc", total: 80, problem: "Can't reach the job board." });
-  expect(html.indexOf("Can&#x27;t reach")).toBeGreaterThan(html.indexOf("Analyst I"));
-  expect(html).toContain('role="alert"');
-  expect(html).toContain("80 jobs, newest first");
+test("a middle page says where it is and links to the pages around it", () => {
+  const html = list({ jobs: [job], total: 480 }, 5);
+  expect(html).toContain("480 jobs, newest first · page 5 of 10");
+  expect(html).toContain('href="/?page=4" aria-label="Previous page"');
+  expect(html).toContain('href="/?page=6" aria-label="Next page"');
+  expect(html).toMatch(/aria-label="Page 5" aria-current="page"/);
   expect(html).not.toContain("Show more");
+});
+
+test("the first page has no Previous, the last no Next, and a single page no links at all", () => {
+  expect(list({ jobs: [job], total: 480 }, 1)).not.toContain("Previous page");
+  expect(list({ jobs: [job], total: 480 }, 10)).not.toContain("Next page");
+  const one = list({ jobs: [job], total: 50 });
+  expect(one).not.toContain('aria-label="Pages"');
+  expect(one).toContain("50 jobs, newest first<");
+});
+
+test("a page past the end says so and offers the first", () => {
+  const html = list({ total: 60 }, 9);
+  expect(html).toContain("There is no page 9.");
+  expect(html).toContain('href="/?page=1"');
+});
+
+test("the page numbers: the ends, this one and its neighbours, and gaps only where they save room", () => {
+  expect(pageNumbers(1, 3)).toEqual([1, 2, 3]);
+  expect(pageNumbers(1, 60)).toEqual([1, 2, 0, 60]);
+  expect(pageNumbers(4, 60)).toEqual([1, 2, 3, 4, 5, 0, 60]);
+  expect(pageNumbers(30, 60)).toEqual([1, 0, 29, 30, 31, 0, 60]);
+  expect(pageNumbers(60, 60)).toEqual([1, 0, 59, 60]);
+  expect([0, 1, 50, 51, 2975, 10_000].map(pageCount)).toEqual([1, 1, 1, 2, 60, 200]);
 });
 
 test("a first page that fails says so in the status line", () => {

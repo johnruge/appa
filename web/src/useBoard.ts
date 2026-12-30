@@ -1,21 +1,20 @@
-// Loading the list of jobs page by page (with the API's cursor), the facet counts, and the places.
+// Loading a page of the list of jobs, the facet counts, and the places.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { type ApiError, api, type Facets, type Job, type Reading } from "./api.ts";
 import { apiParams, type Filters } from "./filters.ts";
 import type { Place } from "./places.ts";
 
 export type Board = {
   jobs: Job[];
-  cursor: string | null; // where the next page starts; null at the end
   reading: Reading | null;
-  total: number | null;
+  total: number | null; // matching jobs on every page together
   loading: boolean;
   problem: string;
   scrollY: number; // where the person was, so Back returns them there
 };
 
-const EMPTY: Board = { jobs: [], cursor: null, reading: null, total: null, loading: true, problem: "", scrollY: 0 };
+const EMPTY: Board = { jobs: [], reading: null, total: null, loading: true, problem: "", scrollY: 0 };
 
 // Views already loaded, so Back from a job shows the same list at once and at the same place.
 const kept = new Map<string, { board: Board; at: number }>();
@@ -42,20 +41,11 @@ export function keepScroll(filters: Filters, scrollY: number) {
   if (board) keep(key, { ...board, scrollY });
 }
 
-/** The jobs for these filters, newest first, and a way to load the next page. */
-export function useBoard(filters: Filters): [Board, () => void, () => void] {
+/** The page of jobs these filters ask for, newest first, and a way to ask again after a failure. */
+export function useBoard(filters: Filters): [Board, () => void] {
   const key = apiParams(filters).toString();
   const [current, setCurrent] = useState<{ key: string; board: Board }>(() => ({ key, board: remembered(key) ?? EMPTY }));
   const [attempt, setAttempt] = useState(0);
-  const stop = useRef<AbortController | null>(null);
-  const filtersRef = useRef(filters);
-  filtersRef.current = filters;
-
-  /** Show a new state of this view and keep it. */
-  const show = useCallback((k: string, board: Board) => {
-    setCurrent((was) => (was.key === k ? { key: k, board } : was)); // a late reply for another view is dropped
-    if (!board.loading && !board.problem) keep(k, board);
-  }, []);
 
   useEffect(() => {
     const known = remembered(key);
@@ -64,61 +54,29 @@ export function useBoard(filters: Filters): [Board, () => void, () => void] {
       return;
     }
     const controller = new AbortController();
-    stop.current?.abort();
-    stop.current = controller;
     setCurrent({ key, board: EMPTY });
     api.jobs(new URLSearchParams(key), controller.signal).then(
-      (page) =>
-        show(key, {
-          jobs: page.jobs,
-          cursor: page.next_cursor,
-          reading: page.reading,
-          total: page.total_estimate,
-          loading: false,
-          problem: "",
-          scrollY: 0,
-        }),
+      (page) => {
+        const board = { ...EMPTY, jobs: page.jobs, reading: page.reading, total: page.total_estimate, loading: false };
+        keep(key, board);
+        setCurrent((was) => (was.key === key ? { key, board } : was)); // a late reply for another view is dropped
+      },
       (e: ApiError) => {
-        if (e.code !== "cancelled") show(key, { ...EMPTY, loading: false, problem: e.message });
+        if (e.code === "cancelled") return;
+        setCurrent((was) => (was.key === key ? { key, board: { ...EMPTY, loading: false, problem: e.message } } : was));
       },
     );
     return () => controller.abort();
-  }, [key, attempt, show]);
+  }, [key, attempt]);
 
-  const board = current.key === key ? current.board : (remembered(key) ?? EMPTY);
-
-  /** Load the next page and add it to the list. */
-  const more = useCallback(() => {
-    if (board.loading || !board.cursor) return;
-    const controller = new AbortController();
-    stop.current = controller;
-    const was = board;
-    setCurrent({ key, board: { ...was, loading: true, problem: "" } });
-    api.jobs(apiParams(filtersRef.current, was.cursor), controller.signal).then(
-      (page) => {
-        const seen = new Set(was.jobs.map((j) => j.id));
-        const jobs = [...was.jobs, ...page.jobs.filter((j) => !seen.has(j.id))];
-        show(key, { ...was, jobs, cursor: page.next_cursor, loading: false, problem: "" });
-      },
-      (e: ApiError) => {
-        if (e.code !== "cancelled") show(key, { ...was, loading: false, problem: e.message });
-      },
-    );
-  }, [board, key, show]);
-
-  /** Ask again from the first page, after a failure. */
-  const again = useCallback(() => {
-    kept.delete(key);
-    setAttempt((n) => n + 1);
-  }, [key]);
-
-  return [board, more, again];
+  const again = useCallback(() => setAttempt((n) => n + 1), []);
+  return [current.key === key ? current.board : (remembered(key) ?? EMPTY), again];
 }
 
 /** The counts next to each filter option; null until they arrive (or if they can't be had). */
 export function useFacets(filters: Filters): Facets | null {
   const params = apiParams(filters);
-  params.delete("cursor");
+  params.delete("page"); // the counts are for every page
   const key = params.toString();
   const [facets, setFacets] = useState<{ key: string; facets: Facets } | null>(null);
 

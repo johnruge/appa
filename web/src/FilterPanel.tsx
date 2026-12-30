@@ -62,7 +62,7 @@ export function inUse(f: Filters): InUse[] {
   const add = (label: string, without: Partial<Filters>) => out.push({ label, without: { ...f, ...without } });
   for (const l of f.levels) add(LEVEL_NAMES[l], { levels: f.levels.filter((x) => x !== l) });
   if (f.window !== "all") add(`Dropped ${windowName(f.window)}`, { window: "all" });
-  for (const v of f.sponsorship) add(`Visa: ${sponsorshipName(v).toLowerCase()}`, { sponsorship: f.sponsorship.filter((x) => x !== v) });
+  for (const v of f.sponsorship) add(v === "unknown" ? "Visa: not stated" : sponsorshipName(v), { sponsorship: f.sponsorship.filter((x) => x !== v) });
   if (openToAll(f)) {
     add("Open to all", { citizenship: "", clearance: "" });
   } else {
@@ -138,7 +138,11 @@ export function FilterPanel({ filters: f, facets, places = [], set, startOpen }:
             <Chip key={w.label} on={f.window === w.value} onClick={() => set({ ...f, window: w.value })}>{w.label}</Chip>
           ))}
           <MonthBox window={f.window} onChange={(window) => set({ ...f, window })} />
-          <RangeBox window={f.window} onChange={(window) => set({ ...f, window })} />
+          {!hasControl(f.window) && (
+            <Chip on onClick={() => set({ ...f, window: DEFAULT_WINDOW })} label={`Remove the dates: ${windowName(f.window)}`}>
+              {`${windowName(f.window)} ×`}
+            </Chip>
+          )}
         </Row>
 
         <Row label="Visa">
@@ -236,19 +240,27 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 
 /** The "in one month" picker; choosing a month applies it, clearing it goes back to the default. */
 function MonthBox({ window, onChange }: { window: string; onChange: (window: string) => void }) {
-  const month = isMonth(window) ? window : "";
+  const month = recentMonths().includes(window) ? window : "";
   return (
     <label>
       <span className="unseen">In one month (New York time)</span>
       <select className="month" value={month} onChange={(e) => onChange(e.target.value || DEFAULT_WINDOW)}>
         <option value="">A month…</option>
-        {lastMonths(todayInNewYork().slice(0, 7), 12).map((m) => (
+        {recentMonths().map((m) => (
           <option key={m} value={m}>{monthName(m)}</option>
         ))}
       </select>
     </label>
   );
 }
+
+/** Whether a chip or the month picker shows this window. Addresses can hold others: a day, a range of days, an old month. */
+function hasControl(window: string): boolean {
+  return WINDOW_CHOICES.some((w) => w.value === window) || recentMonths().includes(window);
+}
+
+/** The months the picker offers: the last twelve, in New York time. */
+const recentMonths = () => lastMonths(todayInNewYork().slice(0, 7), 12);
 
 /** The n months up to and including this one ("2026-12"), newest first. */
 export function lastMonths(thisMonth: string, n: number): string[] {
@@ -260,65 +272,6 @@ export function lastMonths(thisMonth: string, n: number): string[] {
 /** "2026-11" as "November 2026". */
 function monthName(month: string): string {
   return new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-}
-
-/** The days a window names, as the range boxes show them ("" when it names none). */
-function rangeOf(window: string): [string, string] {
-  if (isDay(window)) return [window, window];
-  if (isRange(window)) return window.split("..") as [string, string];
-  return ["", ""];
-}
-
-/** What the range boxes' text does to the window: the new window, or null to leave it as it is. A start
- * with no end runs to today; a half-typed date waits; both boxes emptied on leaving clear the range. */
-export function rangeChange(from: string, to: string, window: string, leaving: boolean, today: string): string | null {
-  if (isDay(from) && (isDay(to) || (to === "" && leaving))) {
-    const end = to || today;
-    if (end < from) return null;
-    const next = from === end ? from : `${from}..${end}`;
-    return next === window ? null : next;
-  }
-  if (leaving && from === "" && to === "" && (isDay(window) || isRange(window))) return DEFAULT_WINDOW;
-  return null;
-}
-
-/** Two date boxes for a range of days ("from", "to"); one day is the same date in both. */
-function RangeBox({ window, onChange }: { window: string; onChange: (window: string) => void }) {
-  const [from0, to0] = rangeOf(window);
-  const [from, setFrom] = useState(from0);
-  const [to, setTo] = useState(to0);
-  const [shown, setShown] = useState(window);
-  // The address can change the range (Back, a chip, Reset), and the boxes must follow.
-  if (window !== shown) {
-    setShown(window);
-    setFrom(from0);
-    setTo(to0);
-  }
-  const today = todayInNewYork();
-
-  function change(nextFrom: string, nextTo: string, leaving: boolean) {
-    setFrom(nextFrom);
-    setTo(nextTo);
-    const next = rangeChange(nextFrom, nextTo, window, leaving, today);
-    if (next !== null) onChange(next);
-  }
-
-  return (
-    <span className="range">
-      <label>
-        <span aria-hidden="true">from</span>
-        <span className="unseen">Dropped from (New York time)</span>
-        <input className="day" type="date" min="2000-01-01" max={today} value={from}
-          onChange={(e) => change(e.target.value, to, false)} onBlur={(e) => change(e.target.value, to, true)} />
-      </label>
-      <label>
-        <span aria-hidden="true">to</span>
-        <span className="unseen">Dropped until (New York time)</span>
-        <input className="day" type="date" min={from || "2000-01-01"} max={today} value={to}
-          onChange={(e) => change(from, e.target.value, false)} onBlur={(e) => change(from, e.target.value, true)} />
-      </label>
-    </span>
-  );
 }
 
 type NumberProps = {

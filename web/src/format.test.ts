@@ -72,5 +72,5 @@ test("facts line leaves out what wasn't said", () => {
   const bare: Job = { ...job, location: null, region: null, country: null, workplace: "unknown", level: "unconfirmed",
     years_min: null, years_max: null, sponsorship: "unknown", salary_min: null, salary_max: null, dropped_at: null };
   expect(rowFacts(bare, now)).toEqual({ where: "", workplace: "", terms: "", when: "" });
-  expect(rowFacts({ ...bare, level: "mixed", sponsorship: "no", country: "US" }, now)).toMatchObject({ where: "US", terms: "mixed signals · no sponsorship" });
+  expect(rowFacts({ ...bare, level: "mixed", sponsorship: "no", country: "US" }, now)).toMatchObject({ where: "US", terms: "mixed signals · doesn't sponsor visas" });
 });
