@@ -20,15 +20,15 @@ are noise.
 
 | What is compared | Score | Narrow wishes | Good | Wrong |
 |---|---|---|---|---|
-| **Words + small model, résumé + one line of what they want** (used) | **0.71** | 0.64 | 73% | 4% |
+| **Words + small model, résumé + one line of what they want** (used) | **0.70** | 0.64 | 72% | 5% |
 | Words + small model, that line only (used when there is no résumé) | 0.68 | 0.63 | 70% | 9% |
 | Title search with three good searches per person (the search box) | 0.61 | 0.51 | 62% | 16% |
-| Words + small model, résumé only (used when there is no line) | 0.54 | 0.54 | 62% | 8% |
+| Words + small model, résumé only (used when there is no line) | 0.55 | 0.54 | 62% | 8% |
 | Words only, résumé only | 0.50 | 0.50 | 55% | 12% |
 | Small model only, résumé only | 0.49 | 0.41 | 55% | 13% |
 
 Is word search good enough? For someone who knows the job titles to type, mostly. It is weakest where titles say little: in
-software it scored 0.39, and the method used scored 0.75.
+software it scored 0.39, and the method used scored 0.74.
 
 ### Also tried
 

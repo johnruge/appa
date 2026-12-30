@@ -105,8 +105,13 @@ def unpack(terms: bytes) -> np.ndarray:
 
 
 def asked(text: str) -> Counter[str]:
-    """A résumé's words, each with how often it is used, without those every résumé has."""
-    return Counter(term for term, word in written(text) if term not in _RESUME and word.lower() not in _RESUME)
+    """A résumé's words, each with how often it is used, without those every résumé has and without bare numbers: the 4
+    of "4 years" says nothing."""
+    return Counter(
+        term
+        for term, word in written(text)
+        if term not in _RESUME and word.lower() not in _RESUME and re.search(r"[^\W\d_]", word)
+    )
 
 
 def kin(company: str, title: str) -> int:

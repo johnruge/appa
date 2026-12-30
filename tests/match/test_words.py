@@ -29,6 +29,7 @@ def test_a_word_is_shown_as_it_was_written():
 def test_words_every_resume_has_are_left_out():
     asked = words.asked("Motivated student. Teamwork, communication, CUDA, CUDA, soldering")
     assert asked == {"cuda": 2, "solder": 1}
+    assert words.asked("Cut 4 of 1,900 calls by 9.5% in 24/7 G81 cycles") == words.asked("Cut calls G81 cycles")
 
 
 def test_pack_says_which_words_the_title_has():
