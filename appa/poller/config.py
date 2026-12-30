@@ -73,6 +73,8 @@ class Settings:
     check_batch: int = 50  # direct link checks per round
     check_every: timedelta = timedelta(days=7)
     retag_batch: int = 500
+    points_batch: int = 2000  # postings whose main points are picked per pass (about half a second)
+    points_rest: timedelta = timedelta(minutes=1)  # once every posting has its points, look for new ones this often
     words_every: timedelta = timedelta(minutes=10)  # appa.search.refresh_words at most this often
     idle_sleep: float = 30.0  # seconds the loop sleeps when nothing is due
 

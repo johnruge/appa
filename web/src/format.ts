@@ -121,22 +121,6 @@ export function formatDay(day: string | null): string {
   return date.toLocaleDateString("en-US", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" });
 }
 
-/** An instant in New York time, where the board's days are counted: "Dec 27, 3:04 PM ET". */
-export function formatTime(instant: string | null): string {
-  if (!instant) return "";
-  const date = new Date(instant);
-  if (Number.isNaN(date.getTime())) return instant;
-  const text = date.toLocaleString("en-US", {
-    timeZone: "America/New_York",
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return `${text} ET`;
-}
-
 /** Today's date in New York as YYYY-MM-DD (the board's days are New York days). */
 export function todayInNewYork(now: Date = new Date()): string {
   // en-CA prints dates as YYYY-MM-DD.

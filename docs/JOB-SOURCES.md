@@ -13,7 +13,7 @@ reason, and that no aggregator is `allowed`.
 
 | Class | Meaning | Who gets it |
 |---|---|---|
-| `allowed` | Show facts (title, company, place, dates, tags, short evidence quotes) and link to the employer's posting | An employer's own board on its ATS: Greenhouse, Lever, Ashby, Workday, Oracle HCM, iCIMS, Eightfold, Phenom, Workable, Recruitee and the other ATS adapters |
+| `allowed` | Show facts (title, company, place, dates, tags, short quotes) and link to the employer's posting | An employer's own board on its ATS: Greenhouse, Lever, Ashby, Workday, Oracle HCM, iCIMS, Eightfold, Phenom, Workable, Recruitee and the other ATS adapters |
 | `attribution` | Allowed, with credit to the source and a link to it | USAJOBS (OPM's terms allow republishing public data unaltered, with credit), Adzuna and The Muse (their APIs are for publishers who link back), Remote OK and Jobicy (credit and link required) |
 | `discovery_only` | Never show its rows. Use its links only to find employer boards, then publish the employer's own posting | GitHub new-grad lists (Simplify, Jobright, ApplyGuy, Speedyapply...), Hacker News, job boards with no reuse terms, JSearch |
 | `forbidden` | Not read at all | Nothing: a source whose terms or robots.txt forbid a public service has no adapter (see "Not used, on purpose"). A test keeps it that way; `forbidden` is only the fallback for an unknown value |
@@ -21,7 +21,7 @@ reason, and that no aggregator is `allowed`.
 The publishing rule (docs/board-spec.md): a job is public only if a source that saw it is `allowed` or
 `attribution` **and** its link is the employer's own page. So an `attribution` aggregator (Adzuna,
 The Muse) only adds a job when its link resolves to an employer page; the job's own ATS board is the
-better route. Descriptions are never shown, from any source.
+better route. Whole descriptions are never shown, from any source: only short quotes (docs/board-spec.md).
 
 ## How each kind of source is read
 
@@ -97,7 +97,7 @@ was looked at: its job search API refuses requests without a browser session, so
 
 None of this is legal advice. Several terms findings are second-hand. Greenhouse, Lever and Ashby publish no terms for their
 keyless APIs; they document them for building job sites, and industry practice is facts plus a link
-out. Whoever runs a copy of appa should review each class (ideally with a lawyer's read on evidence quotes)
+out. Whoever runs a copy of appa should review each class (ideally with a lawyer's read on the quotes)
 before showing jobs publicly.
 
 ## Every source appa reads

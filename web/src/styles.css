@@ -87,23 +87,29 @@ select.month {
 }
 select.month:focus { outline: none; border-bottom-color: var(--ink); }
 
-/* How the search was read, and the filters: a label column, then the values. */
+/* How the search was read. */
 .reading { margin: 0.75rem 0 0; font-size: 0.75rem; }
 .reading .chip { margin-left: 0.5rem; }
-.filters { margin: 1.25rem 0 0; font-size: 0.75rem; }
-.filters > div, .facts > div { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); padding: 0.2rem 0; }
-.filters dt, .facts dt { color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; font-size: 0.6875rem; line-height: 2; }
-.filters dd, .facts dd { margin: 0; }
 .options { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 0.5rem; }
 .options label { display: inline-flex; align-items: baseline; gap: 0.5rem; }
 details summary { cursor: pointer; width: fit-content; }
-/* The filter bar: the toggle, then the filters in use as removable chips (only when the rows are folded). */
-.filter-box { margin-top: 1.25rem; }
-.filter-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 0.75rem; }
-.filter-bar .toggle { color: var(--ink); }
+/* The filters: a sentence in the serif, whose underlined parts open their choices below it, one kind at a time. */
+.filter-box { margin-top: 1.75rem; }
+.sentence { max-width: 60rem; margin: 0; font-family: var(--serif); font-variation-settings: "SOFT" 50, "opsz" 36; font-size: 1.3125rem;
+  line-height: 1.65; color: var(--muted); }
+button.word { font: inherit; letter-spacing: normal; text-transform: none; text-align: left; color: var(--ink);
+  text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: var(--rule); text-underline-offset: 0.25em; }
+button.word:hover, button.word[aria-expanded="true"] { text-decoration-color: var(--accent); text-decoration-thickness: 2px; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem 1.25rem; margin: 0.625rem 0 0; }
 .filter-bar .reset { color: var(--muted); }
-.in-use { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.375rem 0.5rem; list-style: none; margin: 0; padding: 0; }
-.filter-box > .filters { margin-top: 0.75rem; padding-top: 0.5rem; border-top: 1px solid var(--hair); }
+.choices { margin-top: 0.75rem; padding: 0.75rem 0 1rem; border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); font-size: 0.8125rem; }
+.kinds { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-bottom: 0.875rem; }
+.kinds button { font-size: 0.8125rem; letter-spacing: normal; text-transform: none; text-decoration: none; color: var(--muted); }
+.kinds button:hover { color: var(--ink); }
+.kinds button[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: 0 2px 0 var(--accent); }
+.choices .rest { margin-left: 0.25rem; }
+.dot { display: inline-block; width: 0.375rem; height: 0.375rem; margin-left: 0.3rem; border-radius: 50%; background: var(--accent); vertical-align: 0.15em; }
+.choices button.chip { font-size: 0.8125rem; padding: 0.1875rem 0.625rem; }
 details[open] summary { margin-bottom: 0.375rem; }
 
 /* The location box and the places it suggests. */
@@ -207,15 +213,21 @@ button.chip .count { color: var(--muted); }
 .guide-bar { display: flex; justify-content: space-between; align-items: baseline; }
 .guide pre { white-space: pre-wrap; padding: 1rem; margin: 0 0 0.75rem; max-height: 28rem; overflow: auto; line-height: 1.5; }
 
-/* The job page. */
-.apply { margin: 1rem 0 1.5rem; }
-.apply a { font-weight: 600; }
-.facts { margin-top: 1rem; font-size: 0.8125rem; }
-.facts > div { padding: 0.5rem 0; border-top: 1px solid var(--hair); }
-.facts dt { line-height: 1.6; }
-blockquote { margin: 0.375rem 0 0.25rem; padding-left: 1rem; border-left: 2px solid var(--ink); white-space: pre-line; }
-blockquote.short { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
-.sources { list-style: none; padding: 0; }
+/* The job page: who and what, Apply, the facts at a glance, then the main points. */
+.posting { max-width: 46rem; }
+.posting h1 { font-size: 2rem; margin-bottom: 0.25rem; }
+.posting .who { font-size: 1.0625rem; margin-bottom: 1.25rem; }
+.posting .terms-line { color: var(--muted); }
+.apply { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.875rem; margin: 0 0 1.75rem; }
+.apply .apply-button { min-height: 2.75rem; padding: 0 2rem; font-size: 1rem; }
+.glance { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 1rem 1.5rem; margin: 0 0 2rem; padding: 1.25rem 0;
+  border-top: 1px solid var(--hair); border-bottom: 1px solid var(--hair); }
+.glance dt { color: var(--muted); font-size: 0.8125rem; }
+.glance dd { margin: 0; font-weight: 600; }
+.points h2 { margin: 0 0 0.5rem; }
+.points ul { margin-bottom: 1.75rem; }
+.points li { margin-bottom: 0.5rem; }
+.points li::marker { color: var(--accent); }
 
 /* One safety note under every page, centred. */
 footer { width: 100%; max-width: calc(68rem + 2.5rem); margin: 2rem auto 0; padding: 1.5rem 1.25rem 2rem; color: var(--muted);
@@ -237,6 +249,8 @@ noscript .fallback { max-width: 70.5rem; margin: 0 auto; padding: 0 1.25rem 2rem
 @media (pointer: coarse) {
   button, footer a { min-height: 44px; min-width: 44px; }
   button.chip { min-height: 36px; }
+  .filter-bar button, .kinds button { min-width: 0; min-height: 36px; }
+  button.word { min-width: 0; min-height: 0; } /* they flow in the sentence, which has tall lines for fingers */
   .apply-button, .pager a { min-height: 44px; }
   .pager a { min-width: 44px; }
 }
@@ -257,7 +271,7 @@ noscript .fallback { max-width: 70.5rem; margin: 0 auto; padding: 0 1.25rem 2rem
   /* The numbers don't fit, so the page is said in words. */
   .pager ol.numbers { display: none; }
   .pager .of { display: block; }
-  .filters > div, .facts > div { grid-template-columns: minmax(0, 1fr); }
+  .sentence { font-size: 1.1875rem; }
   /* Below 16px, iPhones zoom in when an input is tapped. */
   input, input.num, input.place { font-size: 16px; }
 }

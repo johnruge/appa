@@ -1,14 +1,14 @@
 """The public API's routes (all GET, JSON, no login). See docs/board-spec.md, "Interfaces".
 
     /api/jobs        a page of jobs: {jobs, next_cursor, reading, total_estimate}
-    /api/jobs/{id}   one job with its evidence, dates, sources and when it was last checked
+    /api/jobs/{id}   one job with its main points, evidence, dates, sources and when it was last checked
     /api/facets      counts per level, family, sponsorship, workplace and job type
     /api/places      every place with live jobs (countries, U.S. states, cities) and its job count
     /api/stats       jobs live, new today, sources read in the last day, last read, and server counters
     /health          {"status": "ok"} when the database answers
 
 Every parameter is checked: an unknown, repeated or bad one is a 400 that says what to fix. Only
-facts are served; the posting's text (job_text) is never read by this role or sent.
+facts and short quotes are served; the posting's whole text (job_text) is never read by this role or sent.
 """
 
 from __future__ import annotations
@@ -135,6 +135,7 @@ def counts(request: Request):
 
 
 _JOB = "SELECT {cols}, has_text, last_seen_at, last_checked_at FROM jobs WHERE id = %s AND public"
+_POINTS = "SELECT duties, asks FROM job_points WHERE job_id = %s"
 _EVIDENCE = "SELECT tag, value, rule, snippet FROM job_evidence WHERE job_id = %s ORDER BY tag, rule"
 # Only sources whose jobs we may show are named. The sighting's own URL is never sent: it may be a list's.
 _SOURCES = """
@@ -168,6 +169,7 @@ def job(request: Request, id: str):
         if row is None:
             return replies.error(404, "not_found", "There is no such job.")
         evidence = conn.execute(_EVIDENCE, (ident,)).fetchall()
+        points = conn.execute(_POINTS, (ident,)).fetchone()
         sources = _sources(conn, ident)
     out = {k: _plain(row[k]) for k in COLUMNS}
     out["reposted"] = row["repost_of"] is not None
@@ -175,6 +177,8 @@ def job(request: Request, id: str):
     checked = max(t for t in (row["last_seen_at"], row["last_checked_at"]) if t is not None)
     out["last_checked_at"] = _plain(checked)
     out["posting_read"] = row["has_text"]  # false: the tags come from the title and the source's labels only
+    out["duties"] = points["duties"] if points else []  # the posting's own words, cut short; see appa.tags.points
+    out["asks"] = points["asks"] if points else []
     out["evidence"] = [{**e, "snippet": (e["snippet"] or "")[:MAX_SNIPPET]} for e in evidence]
     out["sources"] = sources
     return replies.cached(request, out, 60)

@@ -272,6 +272,17 @@ def test_responses_never_include_the_posting_text(site):
         assert '"text"' not in r.text and "job_text" not in r.text, path
 
 
+def test_a_job_carries_its_main_points_and_none_when_there_are_none(site, pg):
+    with pg.connect() as c:
+        c.execute("INSERT INTO job_points (job_id, duties, asks, hash, version) VALUES (%s, %s, %s, 'h', 1)",
+                  (site.ids["swe"], ["Build internal tools"], ["A degree or equal experience"]))  # fmt: skip
+        c.commit()
+    job = ok(site, f"/api/jobs/{site.ids['swe']}")
+    assert job["duties"] == ["Build internal tools"] and job["asks"] == ["A degree or equal experience"]
+    other = ok(site, f"/api/jobs/{site.ids['ng']}")
+    assert other["duties"] == [] and other["asks"] == []
+
+
 def test_the_web_role_cannot_read_posting_text(web_conn):
     with pytest.raises(psycopg.errors.InsufficientPrivilege):
         web_conn.execute("SELECT text FROM job_text").fetchall()

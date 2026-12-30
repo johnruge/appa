@@ -74,16 +74,14 @@ test("posting text is escaped, never markup", () => {
   expect(html).toContain("&lt;img src=x");
 });
 
-test("the title and the Apply button both go to the employer's page, and Details stays here", () => {
+test("the title opens the job here, and only Apply goes to the employer's page", () => {
   const html = list({ jobs: [job], total: 1 });
   const links = [...html.matchAll(/<a ([^>]*)>([^<]*)<\/a>/g)].map(([, attributes = "", words = ""]) => ({ attributes, words }));
-  expect(links.map((l) => l.words)).toEqual(["Analyst I", "Details", "Apply"]);
-  const [title, details, apply] = links.map((l) => l.attributes);
-  for (const out of [title, apply]) {
-    expect(out).toContain('href="https://x.example/7"');
-    expect(out).toContain('rel="noopener noreferrer"');
-  }
-  expect(details).toContain('href="/job/7"');
+  expect(links.map((l) => l.words)).toEqual(["Analyst I", "Apply"]);
+  const [title, apply] = links.map((l) => l.attributes);
+  expect(title).toBe('href="/job/7"');
+  expect(apply).toContain('href="https://x.example/7"');
+  expect(apply).toContain('rel="noopener noreferrer"');
   expect(apply).toContain("Apply: Analyst I at Acme");
 });
 
@@ -91,5 +89,5 @@ test("a job with no usable link, or one that has closed, has no Apply button", (
   expect(list({ jobs: [{ ...job, url: "javascript:alert(1)" }], total: 1 })).not.toContain("apply-button");
   const closed = list({ jobs: [{ ...job, closed: true }], total: 1 });
   expect(closed).not.toContain("apply-button");
-  expect(closed).toContain("Details");
+  expect(closed).toContain('href="/job/7"');
 });

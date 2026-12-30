@@ -19,7 +19,7 @@ export function AboutPage() {
         </section>
         <section>
           <h2>Tags you can trust</h2>
-          <p>Written rules, no AI. A tag is set only when the posting says it plainly, and each job shows the words it came from.</p>
+          <p>Written rules, no AI. A tag is set only when the posting says it plainly; otherwise the page says "not stated".</p>
         </section>
         <section>
           <h2>Free, no login</h2>

@@ -44,19 +44,9 @@ export type Job = {
   close_match?: boolean;
 };
 
-export type Evidence = { tag: string; value: string; rule: string; snippet: string };
-export type Sighting = {
-  kind: string;
-  name: string;
-  company: string | null;
-  public_use: string;
-  first_seen_at: string | null;
-  last_seen_at: string | null;
-};
-/** posting_read is false while appa has only the job's title and its source's labels, not the posting itself. */
-export type JobDetail = Job & {
-  last_checked_at: string | null; posting_read?: boolean; evidence: Evidence[]; sources: Sighting[];
-};
+/** duties and asks are the posting's main points, short quotes; empty when it has no clear ones. posting_read is false
+while appa has only the job's title and its source's labels. The API also sends each tag's evidence and the sources. */
+export type JobDetail = Job & { posting_read?: boolean; duties?: string[]; asks?: string[] };
 
 // How the server read the title query ("how we read your search").
 export type Reading = {

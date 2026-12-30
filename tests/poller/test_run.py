@@ -202,9 +202,10 @@ def test_describe_puts_public_jobs_first(poller, pg, board, lst):
     assert [keys[i] for i in order] == ["greenhouse:1", "greenhouse:50"]
 
 
-def _posting(host: str, n: int, title: str = "Analyst") -> Listing:
+def _posting(host: str, n: int, title: str = "Analyst", text: str = "") -> Listing:
     """A listing on a given host."""
-    return Listing(company="Acme", title=title, url=f"https://{host}/job/{n}", ats="fakeats", ats_job_id=f"{host}:{n}")
+    url = f"https://{host}/job/{n}"
+    return Listing(company="Acme", title=title, url=url, ats="fakeats", ats_job_id=f"{host}:{n}", description=text)
 
 
 def _due_urls(poller) -> list[str]:
@@ -416,6 +417,37 @@ def test_a_changed_title_or_new_labels_retag_the_job(poller, pg, board, lst, mon
     lst.rows = [gh(1, title="Senior Software Engineer", hints={"level": "senior"})]
     read(poller, add_list(pg))  # another source's labels
     assert len(seen) == n + 1 and seen[-1].hints == {"level": "senior"}
+
+
+def test_points_are_picked_for_public_jobs_entry_first_and_again_when_the_text_changes(poller, pg, board, clock):
+    sid = add_board(pg)
+    about = "Acme makes software for hospitals. " * 20
+    text = about + "\nResponsibilities\n- Help the team fix bugs\n"
+    board.jobs["acme"] = [
+        _posting("a.example", 1, "Senior Analyst", text),
+        _posting("b.example", 2, "Analyst I", text),
+        _posting("c.example", 3, "Analyst", "Nothing to pick here."),
+    ]
+    read(poller, sid)
+    poller.settings = dataclasses.replace(poller.settings, points_batch=1)
+    ids = {j["title"]: j["id"] for j in jobs(pg).values()}
+
+    def picked():
+        with pg.connect() as c:
+            return {r["job_id"]: r["duties"] for r in c.execute("SELECT job_id, duties FROM job_points")}
+
+    assert poller.pick_points() == 1
+    assert picked() == {ids["Analyst I"]: ["Help the team fix bugs"]}
+    assert [poller.pick_points() for _ in range(3)] == [1, 1, 0]  # one with no points is not picked again
+    assert picked()[ids["Analyst"]] == []
+    with pg.connect() as c:
+        c.execute("UPDATE job_text SET text = replace(text, 'fix bugs', 'write tests'), hash = 'new' WHERE job_id = %s",
+                  (ids["Analyst I"],))  # fmt: skip
+        c.commit()
+    assert poller.pick_points() == 0  # caught up, so it rests a minute
+    clock.advance(minutes=2)
+    assert poller.pick_points() == 1 and poller.pick_points() == 0
+    assert picked()[ids["Analyst I"]] == ["Help the team write tests"]
 
 
 def test_two_pollers_never_claim_the_same_queue_items(poller, pg, board, lst, clock):
