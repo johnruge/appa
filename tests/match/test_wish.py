@@ -15,6 +15,11 @@ from appa.match import wish
         ("OR nurse, ICU or OR nurse", ["OR nurse", "ICU", "OR nurse"]),  # an operating room nurse
         ("it support but it has to be fun", ["IT support"]),
         ("finance, I enjoy it", ["finance"]),
+        ("im a nurse", ["nurse"]),
+        ("ICU, ER, or OR nurse", ["ICU", "ER", "OR nurse"]),
+        ("want to go into marketing", ["marketing"]),
+        ("OR or ER nurse", ["OR", "ER nurse"]),
+        ("C++, Go, Rust", ["C++", "Go", "Rust"]),
         ("I would love a job as a personal banker", ["personal banker"]),
         # words that many texts have, and that are a job's name beside another
         ("social work", ["social work"]),
@@ -62,6 +67,7 @@ from appa.match import wish
         ("Engineering CO-OP", ["Engineering CO-OP"]),
         ("non-CDL driver, non destructive testing", ["non-CDL driver", "non-destructive testing"]),
         ("something non-technical", []),
+        ("non sales role in tech", ["tech"]),
         ("new grad pa", ["new grad pa"]),
         ("US tax accountant", ["tax accountant"]),
         ("mobile developer, reading specialist, baker", ["mobile developer", "reading specialist", "baker"]),
@@ -76,6 +82,11 @@ from appa.match import wish
         ("no experience in sales looking for marketing", ["marketing"]),
         ("don't care about pay just want to be a teacher", ["teacher"]),
         ("can't lift heavy, warehouse or driver", ["warehouse", "driver"]),
+        ("no certs, it support or help desk", ["IT support", "help desk"]),
+        ("no 12 hour shifts, rn or lpn", ["rn", "lpn"]),
+        ("dont mind travel software engineer", ["software engineer"]),
+        ("dont mind getting dirty, mechanic", ["mechanic"]),
+        ("not picky, warehouse or retail", ["warehouse", "retail"]),
     ],
 )
 def test_what_someone_wants(said, wanted):
@@ -91,6 +102,11 @@ def test_what_someone_wants(said, wanted):
         ("anything but sales", []),
         ("something that isn't sales", []),
         ("I don't want to do sales", []),
+        ("I don't want to go into sales", []),
+        ("any entry level job but sales", ["any entry level job"]),
+        ("any location is fine but software engineering only", ["software engineering only"]),
+        ("i no longer want to be a nurse, medical coding", ["medical coding"]),
+        ("not super interested in sales, marketing", ["marketing"]),
         ("customer success not support", ["customer success"]),
         ("I like data. No cold calling!", ["I like data"]),
         # and where the wish goes on

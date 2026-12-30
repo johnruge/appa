@@ -59,7 +59,8 @@ Some sites answer the poller with a browser check ("enable JavaScript and cookie
 appa doesn't try to get past it: it leaves the whole server alone for 10 minutes, and twice as long after each further
 check in a row, up to a day. After each pause one single request finds out whether the site lets appa in; if it does,
 reading goes on by itself, and none of the boards there count as failing. Boards ask first, and one that was refused lets
-the others go before it; single job pages wait until a board was let in, and the jobs of a refused board come last. When a
+the others go before it; after two checks in a row
+single job pages wait an hour longer than boards, and the jobs of a refused board come last. When a
 later page of a board is refused, the pages that came (the newest jobs) are kept.
 
 Workday's servers in the day up to 30 Dec 2026, asked from appa's server: `wd1`, `wd3` and `wd5` (754 boards) refused

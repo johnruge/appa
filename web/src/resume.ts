@@ -23,7 +23,7 @@ const DATE = new RegExp([
 
 const SITE = "(?:com|io|dev|me|net|org|app|ai|co|edu|tech|design|xyz|site|page|link)";
 const GAP = "[\\s./\\-‐-―•·]"; // between the parts of a number: any dash will do
-const PHONE = `(?:\\+?\\b\\d{1,2}${GAP}{0,2})?(?:\\(\\d{3}\\)|\\b\\d{3})${GAP}{0,3}\\d{3}${GAP}{0,3}\\d{4}\\b|\\b\\d{3}[\\-‐-―]\\d{4}\\b|\\+\\d[\\d\\s().\\-‐-―]{7,17}\\d`;
+const PHONE = `(?:\\+?\\b\\d{1,2}${GAP}{0,2})?(?:\\(\\d{3}\\)|\\b(?!\\d{3}-\\d{3}${GAP}{2,3}(?:19|20)\\d\\d\\b)\\d{3})${GAP}{0,3}\\d{3}${GAP}{0,3}\\d{4}\\b|\\b\\d{3}[\\-‐-―]\\d{4}\\b|\\+\\d[\\d\\s().\\-‐-―]{7,17}\\d`;
 const PIECES = [ // what a contact detail looks like
   "\\S+@\\S+", "https?://\\S+", "\\bwww\\.\\S+", PHONE, "\\b\\d{3}-\\d\\d-\\d{4}\\b", // the last is a Social Security number
   "\\S*\\b(?:linkedin|github|gitlab|bitbucket|behance|dribbble|kaggle|leetcode|twitter|instagram|facebook)\\.(?:com|io|net|org)\\S*",
@@ -41,14 +41,14 @@ const PRONOUNS = /\(?\b(?:she|he|they|ze)\s*\/\s*(?:her|hers|him|his|them|theirs
 const BORN = /\b(?:date of birth|dob|born on|birth ?date)\b.*/i;
 // A home address. The number isn't a year, as in "2023 Union Square Hospitality".
 const NUMBER = "\\b(?!(?:19|20)\\d\\d\\b)\\d+\\s+(?:[NSEW]\\.?\\s+)?(?:[A-Z0-9][\\w.]*\\s+){1,4}";
-const UNIT = "(?:Apt|APT|apt|Unit|UNIT|unit|Suite|SUITE|#)\\.?\\s*(?:\\d\\w*|[A-Z])\\b";
+const UNIT = "(?:Apt|APT|apt|Unit|UNIT|unit|Suite|SUITE|#)\\.?\\s*(?:[A-Z]{0,2}-?\\d[\\w-]*|[A-Z])\\b"; // 4B, PH2, but not Unit Testing
 const WAYS = "St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Pkwy|Terrace";
 const STREET = new RegExp(`${NUMBER}(?:${WAYS})\\b\\.?(?:,?\\s*${UNIT})?`, "g");
 // At the top, where contact details stand, in any letters and with words that are also a firm's (Circle K) or a ward's (Unit).
-const MORE_WAYS = `${WAYS}|Ter|Terr|Cir|Circle|Trl|Trail|Hwy|Sq|Square`.split("|").flatMap((w) => [w, w.toUpperCase(), w.toLowerCase()]).join("|");
-const NUMBERED = "\\b\\d+\\s+(?:[NSEW]\\.?\\s+)?(?:[A-Z0-9][\\w.]*,?\\s+){1,5}";
-const HOME = new RegExp(`${NUMBERED}(?:(?:${MORE_WAYS})\\b\\.?(?:,?\\s*${UNIT})?|${UNIT})`, "g");
-const DATED = new RegExp(`(?:${MONTH}|spring|summer|fall|autumn|winter|[-–—/])\\.?,?\\s*(?:19|20)\\d\\d\\b|\\b(?:19|20)\\d\\d\\s*[\\t–—-]`, "i");
+const MORE_WAYS = `${WAYS}|Ter|Terr|Cir|Circle|Trl|Trail|Hwy|Sq|Square|Parkway|Highway|Loop|Run|Cove`.split("|").flatMap((w) => [w, w.toUpperCase(), w.toLowerCase()]).join("|");
+const NUMBERED = "\\b\\d+\\s+(?:[NSEW]\\.?\\s+)?(?:[A-Z0-9][\\w.'’-]*\\s+){0,4}[A-Z0-9][\\w.'’-]*";
+const HOME = new RegExp(`${NUMBERED}(?:\\s+(?:${MORE_WAYS})\\b\\.?(?:,?\\s*${UNIT})?|,?\\s+${UNIT})`, "g");
+const DATED = new RegExp(`(?:${MONTH}|spring|summer|fall|autumn|winter|(?<!\\d)[-–—/])\\.?,?\\s*(?:19|20)\\d\\d\\b|\\b(?:19|20)\\d\\d\\s*[\\t–—-]`, "i");
 
 const STATE = "(?:A[KLRZ]|C[AOT]|D[CE]|D\\.C\\.|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)";
 const TOWN = "(?:(?:Mc|Mac|De|La|Le|Du)[A-Z])?[A-Z]?[a-z.'’]+"; // (a word like QuickBooks isn't a town)
@@ -175,17 +175,20 @@ function nameBelow(top: string[], said: string[]): string {
   // What the text says again beside other words is a skill: Power BI, full stack.
   const again = (words: string, flags: string) => {
     const same = new RegExp(`(?<!\\p{L})(?:${words})(?!\\p{L})`, flags);
-    return said.some((l) => !CONTACT.test(l) && same.test(l) && /\p{L}/u.test(l.split(same).join("").replace(/\bpage\b/i, "")));
+    const alone = new RegExp(`^(?:${words})$`, flags); // "Maria Lopez, RN" and "Maria Lopez | Page 2" are the name again
+    return said.some((l) => !CONTACT.test(l) && !alone.test(firstPart(l).join(" ")) && same.test(l) && /\p{L}/u.test(l.split(same).join("").replace(/\bpage\b/i, "")));
   };
   const small = top.find((l) => !HEADING.test(l) && !CONTACT.test(l)) ?? "";
   if (/^\p{Ll}[\p{L}'’-]+(?: \p{Ll}[\p{L}'’.-]*){1,2}$/u.test(small) && !work(small) && !again(small.split(" ").map(escaped).join("|"), "u")) return small;
+  const oneOf = (l: string) => /^(?:(?:de|la|van|von|del|da|di) ){0,2}\p{L}[\p{L}'’-]+$/iu.test(l) && /^\p{Lu}/u.test(l);
+  const [one, two] = [top[0] ?? "", top[1] ?? ""]; // Maria over Lopez
+  if ([one, two].every((l) => oneOf(l) && !work(l) && !SECTION.test(l) && !again(escaped(l), "iu"))) return `${one} ${two}`;
   for (const [n, line] of top.slice(1, 3).entries()) {
     if (SECTION.test(top[n]!)) return "";
     const name = nameIn(line, true);
     if (name && !work(name) && !/,.*\p{Ll}/u.test(line) && !again(escaped(name), "iu")) return name;
   }
-  const [one, two] = [top[0] ?? "", top[1] ?? ""];
-  return [one, two].every((l) => /^\p{Lu}[\p{Lu}'’-]+$/u.test(l) && !work(l) && !SECTION.test(l)) ? `${one} ${two}` : "";
+  return "";
 }
 
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -211,7 +214,9 @@ export function clean(text: string): string {
   if (!names.length) {
     const first = top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "";
     const name = nameIn(first, sure);
-    names.push((sure && (!name || ROLE.test(first)) && nameBelow(top, said)) || name); // "Junior Data Analyst" over Maria Lopez
+    const next = top[top.indexOf(first) + 1] ?? "";
+    const over = ROLE.test(firstPart(first).join(" ")) && next.search(TOWN_THERE) !== 0 && nameIn(next, true); // "Junior Data Analyst" over Maria Lopez
+    names.push((sure && (!name || over) && nameBelow(top, said)) || name);
   }
   names.push(...namesFrom(others, said));
   if (!names[0]) names.shift();
@@ -238,9 +243,11 @@ export function clean(text: string): string {
     const ranOn = at > 0 && !/\s/.test(line) && CONTACT.test(lines[at - 1]!);
     if (handle && high) l = l.replace(handle, (w) => (((reach || ranOn) && /[\d_@/.-][\p{L}\d]/u.test(w)) || inIt(w) > 1 ? " " : w));
     if (high && (reach || !/\p{L}/u.test(l.replace(LABEL, "")) || !/\s/.test(l))) l = l.replace(LABEL, " ").replace(DOMAIN, " ");
-    const lives = high && !DATED.test(l) && l.search(HOME) >= 0;
+    const near = high || // or in a list of contact details further down
+      lines.slice(Math.max(0, at - 3), at + 4).some((x) => CONTACT.test(x));
+    const lives = near && !DATED.test(l) && l.search(HOME) >= 0;
     if (lives) l = l.replace(HOME, " ");
-    if (high && (reach || lives || l.replace(TOWN_THERE, "").trim() === "")) l = l.replace(TOWN_THERE, withoutPlace);
+    if ((high && reach) || lives || (near && l.replace(TOWN_THERE, "").trim() === "")) l = l.replace(TOWN_THERE, withoutPlace);
     l = l.replace(STREET, " ").replace(DATE, " ").replace(/ +/g, " ").replace(PLACE, withoutPlace).replace(SCHOOL, " ");
     l = l.replace(/^[^\p{L}\p{N}.]+/u, "").replace(/\s*[|·•▪]\s*/g, ", ").replace(/(?:\s*[,–—-]\s*){2,}/g, ", ");
     l = l.replace(/\(\s*[,–—/-]*\s*\)/g, " ").replace(/\s+([,;:.)](?:\s|$))/g, "$1").replace(/,(?:\s*,)+/g, ",").replace(/,\s*([.:;])(?=\s|$)/g, "$1");

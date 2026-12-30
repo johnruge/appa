@@ -46,20 +46,30 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
 
 
 def status(url: str) -> int | None:
-    """The HTTP status of fetching the link (after redirects); None when there was no answer."""
+    """The HTTP status of fetching the link (after redirects); None when there was no answer. Raises HostPaused when
+    the link's host is left alone just now."""
     try:
         http.get_text(url)
         return 200
     except httpx.HTTPStatusError as e:
         return e.response.status_code
+    except limits.HostPaused as e:
+        if isinstance(e, limits.Challenged):
+            return None
+        raise  # it wasn't asked
     except Exception as e:  # blocked, timed out, unreachable: unknown, not gone
         log.info("check of job link failed: %s", type(e).__name__)
         return None
 
 
 def check_one(pool: ConnectionPool, job: dict, now: datetime) -> str:
-    """Check one job's link; returns 'closed', 'open' or 'unknown'."""
-    code = None if publish.is_aggregator(job["url"]) else status(job["url"])
+    """Check one job's link; returns 'closed', 'open' or 'unknown', or 'later' when its host is left alone just now."""
+    try:
+        code = None if publish.is_aggregator(job["url"]) else status(job["url"])
+    except limits.HostPaused:
+        with pool.connection() as conn:
+            conn.execute("UPDATE jobs SET last_checked_at = NULL WHERE id = %s", (job["id"],))  # due again, not checked
+        return "later"
     result = "closed" if code in GONE else "open" if code and code < 400 else "unknown"
     with pool.connection() as conn:
         if result == "closed":

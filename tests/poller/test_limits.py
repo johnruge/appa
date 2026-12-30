@@ -1,6 +1,7 @@
 """Politeness: turns per host shared through fetch_limits, pauses after 429/403 and browser checks."""
 
 import dataclasses
+import json
 import socket
 import threading
 import time
@@ -9,7 +10,7 @@ from datetime import timedelta
 
 import httpx
 import pytest
-from pollhelp import add_board, gh, read
+from pollhelp import add_board, add_list, gh, read
 
 from appa import feeds
 from appa.feeds import Listing
@@ -301,14 +302,15 @@ def test_a_job_is_not_given_up_because_its_site_shows_a_check(poller, pg, web, b
     for n in range(poller.settings.describe_tries):
         assert poller.describe_queue() == 0 and len(web.calls) == n + 1
         clock.advance(hours=7)
-        _end_pause(pg, "job-boards.greenhouse.io")
-        assert poller.describe_queue() == 0 and len(web.calls) == n + 1  # a board finds out whether the site is open
-        _end_pause(pg, "job-boards.greenhouse.io", hours_ago=13)  # no board did
+        assert poller.describe_queue() == 0 and len(web.calls) == n + 1
+        _end_pause(pg, "job-boards.greenhouse.io", hours_ago=2)
     web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(200, text="Entry-level role.")
     assert poller.describe_queue() == 1
 
 
-def test_pages_wait_until_a_board_was_let_in_and_those_of_a_refused_board_come_last(poller, pg, web, board, clock):
+def test_after_two_checks_boards_ask_before_pages_and_the_pages_of_a_refused_board_come_last(
+    poller, pg, web, board, clock
+):
     server = "https://{}.wd9.myworkdayjobs.com/"
     ids = {}
 
@@ -330,51 +332,84 @@ def test_pages_wait_until_a_board_was_let_in_and_those_of_a_refused_board_come_l
         clock.advance(hours=1)  # past the lease, so that the next look finds them again
         return [j["company"] for j in found]
 
+    host, soon = "wd9.myworkdayjobs.com", dataclasses.replace(poller.settings, check_every=timedelta(0))
     assert sorted(due()) == ["open", "shut"]
     web.routes[server.format("shut")] = httpx.Response(429, headers=CHECK)
     assert read(poller, ids["shut"])["error"] == "challenge"
-    assert (
-        due()
-        == []
-        == checks.due(poller.pool, dataclasses.replace(poller.settings, check_every=timedelta(0)), clock.now)
-    )
-    _end_pause(pg, "wd9.myworkdayjobs.com")
-    assert due() == []
+    assert due() == [] == checks.due(poller.pool, soon, clock.now)
+    _end_pause(pg, host)
+    assert due() == ["open", "shut"]  # one check may be chance
+    assert read(poller, ids["shut"])["error"] == "challenge"
+    _end_pause(pg, host)
+    assert due() == [] == checks.due(poller.pool, soon, clock.now)
+    _end_pause(pg, host, hours_ago=2)  # no board was let in
+    assert due() == ["open", "shut"]
+    _end_pause(pg, host)
     assert read(poller, ids["open"])["ok"]
     assert due() == ["open", "shut"]
 
 
-def test_a_later_page_that_is_refused_does_not_lose_the_first_ones(poller, pg, web):
-    from appa.feeds.boards import workday
-
-    pages = []
+def test_a_link_that_was_not_asked_because_its_site_shows_checks_is_due_again(poller, pg, web, lst, clock):
+    sid = add_list(pg)
+    lst.rows = [gh(1), gh(2), gh(3)]
+    read(poller, sid)
+    clock.advance(days=8)
+    asked = []
 
     def site(request):
-        """20 postings a page; the third request is refused."""
-        pages.append(request)
-        if len(pages) % 3 == 0:
+        """The site shows its check to the first request; the others are held back."""
+        asked.append(request)
+        return httpx.Response(403, headers=CHECK)
+
+    poller.transport.inner = httpx.MockTransport(site)
+    poller.settings.workers = 1
+    assert poller.check_links()["checked"] == 1 == len(asked)
+    assert poller.check_links()["checked"] == 0  # they wait for the site
+    poller.transport.inner = httpx.MockTransport(lambda request: httpx.Response(200, text="Analyst"))
+    _end_pause(pg, "job-boards.greenhouse.io")
+    assert poller.check_links()["checked"] == 2
+
+
+def test_a_later_page_that_is_refused_does_not_lose_the_first_ones(poller, pg, clock, monkeypatch):
+    from appa.feeds.boards import workday
+
+    monkeypatch.setattr(workday.time, "sleep", lambda s: None)
+    let_in = [9]  # how many more requests the site answers
+    posted = {n: f"Posted {n // 20 * 5 + 2} Days Ago" for n in range(60)}
+
+    def site(request):
+        """A board of three pages, newest first."""
+        let_in[0] -= 1
+        if let_in[0] < 0:
             return httpx.Response(429, headers=CHECK)
+        first = json.loads(request.content)["offset"]
         rows = [
-            {
-                "title": f"Analyst {len(pages)}-{i}",
-                "externalPath": f"/job/Austin/A_{len(pages)}-{i}",
-                "postedOn": "Posted Today",
-            }
-            for i in range(20)
-        ]
+            {"title": f"Analyst {n}", "externalPath": f"/job/Austin/A_{n}", "postedOn": posted[n]}
+            for n in posted if first <= n < first + 20
+        ]  # fmt: skip
         return httpx.Response(200, json={"total": 60, "jobPostings": rows})
 
     poller.transport.inner = httpx.MockTransport(site)
     sid = add_board(pg, slug="acme:wd9:Jobs", ats="workday")
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(workday.time, "sleep", lambda s: None)
-        assert read(poller, sid)["error"] == "challenge"  # a first read has to know which postings are old
-        with pg.connect() as c:
-            c.execute("UPDATE sources SET backfilled = true, last_ok_at = now() WHERE id = %s", (sid,))
+
+    def again(answers: int) -> dict:
+        """One read, with this many answers from the site (the first only gives the board's countries)."""
+        let_in[0] = answers
         _end_pause(pg, "wd9.myworkdayjobs.com")
-        got = read(poller, sid)
+        return read(poller, sid)
+
+    assert again(2)["error"] == "challenge"  # a first read has to know which postings are old
+    assert again(4)["seen"] == 60
+    clock.advance(days=3)
+    got = again(2)
     assert got["ok"] and got["seen"] == 20 and got["closed"] == 0
     assert _row(pg, "wd9.myworkdayjobs.com")["paused_for"] > 500  # and the server is left alone all the same
+    with pg.connect() as c:
+        src = c.execute("SELECT last_count, last_error, last_ok_at FROM sources WHERE id = %s", (sid,)).fetchone()
+    assert src["last_count"] == 60 and src["last_error"] == "challenge"
+    assert src["last_ok_at"] == clock.now - timedelta(
+        days=3
+    )  # so what a later read finds has its own date, not today's
 
 
 def test_a_host_name_that_does_not_exist_has_an_error_of_its_own(poller, pg, board, clock, monkeypatch):

@@ -180,10 +180,31 @@ describe("a header that hides who it is", () => {
     ["Dana Kim\n312•555•0199 | q77@example.com"],
     ["Resume - Maria Lopez\nq77@example.com"],
     ["MARIA\nLOPEZ\nq77@example.com"],
+    ["Maria\nLopez\nSan Jose, CA | (555) 555-0148"],
+    ["MARIA\nDE LA CRUZ\nq77@example.com"],
+    ["Maria Lopez\n1201 Broadway Apt B12\nNew York, NY 10024\nq77@example.com"],
+    ["Maria Lopez\n88 Oak Ave, Unit PH2, Denver, CO 80202\nq77@example.com"],
+    ["Maria Lopez\n12 St. Mary's Rd, Tulsa, OK 74103\nq77@example.com"],
+    ["Maria Lopez\n77 ELM CIRCLE, UNIT 4, CHICAGO, IL 60614-2011\nq77@example.com"],
   ])("%j", (header) => expect(clean(header + BODY)).toBe(BODY.trim()));
   it("finds the name below the kind of work", () => {
     expect(clean(`Data Analyst\nMaria Lopez\nq77@example.com${BODY}`)).toBe(`Data Analyst${BODY}`);
   });
+  it.each(["Maria Lopez, Dental Assistant", "Maria Lopez | Dental Assistant", "Dental Assistant\nMaria Lopez, RN", "Dental Assistant\nMaria Lopez | Akron, OH"])(
+    "takes the name from beside or below the kind of work: %j", (header) => {
+      const got = clean(`${header}\n(555) 555-0148 | sunny22@example.com\nWORK HISTORY\nTook x-rays\nMaria Lopez | Page 2 of 2`);
+      expect(got).not.toMatch(/Maria|Lopez|Akron/);
+      for (const kept of ["Dental Assistant", "WORK HISTORY", "Took x-rays"]) expect(got).toContain(kept);
+    });
+  it.each(["88 Willow Circle\nTulsa, OK 74103", "1201 Broadway Apt 4B", "2015 N Halsted St Apt 4", "123 MAIN ST\nTULSA, OK 74103"])(
+    "finds an address in a list of contact details further down: %j", (address) => {
+      const got = clean(`Maria Lopez\nRegistered Nurse\nSUMMARY\nCaring nurse.\nSKILLS\nEpic\nIV starts\nTelemetry\nCONTACT\nq77@example.com\n${address}`);
+      expect(got.endsWith("Telemetry\nCONTACT")).toBe(true);
+    });
+  it.each(["Typing 70 WPM, Excel, Google Drive, QuickBooks", "Crew Member, 5 Guys, Union Square", "Legal Assistant, 4 Judges, District Court", "Cisco CCNA 200-301"])(
+    "doesn't take a list for an address or a phone number: %j", (line) => {
+      expect(clean(`Maria Lopez\nmlopez@example.com\nSKILLS\n${line}${line.startsWith("Cisco") ? " • 2024" : ""}\nEXPERIENCE\nTook orders`)).toContain(line);
+    });
   it.each([
     "Jun 2022 – Aug 2023\tCashier\tCircle K", "2020 - 2022 Health Unit Coordinator, Mercy Hospital", "2021 – 2023\tFlight Attendant\tUnited Airlines",
     "May 2021 – Aug 2023\tLine Cook\tUnion Square Hospitality", "2023\tVolunteer\tUnited Way", "2021 – 2022\tDelivery Driver\tDr. Pepper", "Java 17 Spring Boot Unit Testing Mockito",

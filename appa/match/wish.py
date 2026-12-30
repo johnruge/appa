@@ -36,24 +36,39 @@ _WAY = re.compile(
 )
 # Where a wish begins or goes on: "no sales, looking for marketing", "anything but prefer nursing".
 _WANTING = (
-    r"(?:want\w*|wanna|looking|seeking|prefer\w*|interested|would|ideally|mainly|mostly|maybe|perhaps|just|only"
-    r"|instead)\b"
+    r"(?:want\w*|wanna|looking|seeking|prefer\w*|interested|would(?=\s+(?:love|like|prefer|rather|enjoy)\b)|ideally"
+    r"|mainly|mostly|maybe|perhaps|just|only|instead)\b"
 )
 _ON = rf"(?:(?!\b{_WANTING})[^,;.])*"  # up to there, or the end of the part
+_EASY = (  # what someone doesn't mind, or isn't sure about
+    r"\b(?:(?:(?:do|does|did|would)n['\u2019]?t|not)\s+(?:really\s+)?(?:mind|care|matter|know)"
+    r"|(?:no|not)\s+(?:sure|picky|preference|matter|problem|idea|rush))\b"
+)
 # A "no" about the person, or about how sure they are, says nothing about the kind of job, and the rest is their wish:
 # "no experience software engineer", "no IT experience, help desk".
 _ABOUT_ME = re.compile(
     r"\b(?:no|without|with\s+no|(?:do|ca|wo)n['\u2019]?t(?:\s+(?:have|need|want\s+to))?|(?:not|un)\s*(?:able|willing)\s+to"
     r"|(?:do|can)\s*not(?:\s+(?:have|need|want\s+to))?)"
-    rf"\s+(?:(?!{_WANTING})[\w/-]+\s+){{0,3}}?(?:experience|degree|diploma|licen[sc]e|certifi\w+|car|relocat\w*|commut\w*"
-    r"|visa|sponsorship)\b(?:\s+(?:is\s+)?(?:needed|required|necessary))?"
+    rf"\s+(?:(?!{_WANTING})[\w/-]+\s+){{0,3}}?(?:experience|exp|degree|diploma|ged|ph\.?d|(?:master|bachelor)['\u2019]?s"
+    r"|licen[sc]e|certifi\w+|certs?|car(?!\s+(?:sales|deal|wash|rental|parts|repair|detail))|relocat\w*"
+    r"|commut\w*|visa|sponsorship|citizenship|clearance|background\s+check|drug\s+test)\b(?:\s+(?:is\s+)?(?:needed|required|necessary))?"
     rf"(?:\s+(?:in|with|as)\b{_ON})?"
-    rf"|\b(?:(?:do|does|did|would)n['\u2019]?t|not)\s+(?:really\s+)?(?:mind|care|matter|know)\b{_ON}"
-    rf"|\b(?:no|not)\s+(?:sure|picky|preference|matter|problem|idea|rush)\b{_ON}|\bif\s+not\b,?(?:\s+then\b)?",
+    rf"|{_EASY}{_ON}|\bif\s+not\b,?(?:\s+then\b)?",
+    re.I,
+)
+# The same when nothing else was said, so without commas: "dont mind nights cna or lpn".
+_EASY_ABOUT = re.compile(
+    rf"{_EASY}(?:\s+(?:about|if|what|where|which|how|when|with|as)\b{_ON}"
+    r"|(?:\s+(?:the|any|and|or|on|location|work|working|pay|travel\w*|commut\w*|driving|days?|nights?|evenings?"
+    r"|weekends?|holidays?|overtime|shifts?|hours)\b)*)",
     re.I,
 )
 # "anything but sales", and not "anything but I prefer nursing"
-_BUT = re.compile(rf"\b(?:anything|everything|any\s+\w+)\s+but\b(?!\s+(?:i\b|{_WANTING}))", re.I)
+_BUT = re.compile(
+    r"\b((?:anything|everything|any|all)(?:\s+(?!(?:but|is|are|ok|okay|fine|works|levels|experience|degree|mind|specific"
+    rf"|particular)\b)[\w/-]+){{0,4}})\s+but\b(?!\s+(?:i\b|{_WANTING}))",
+    re.I,
+)
 _ME = re.compile(r"\bME\b(?=\s+(?:or|and|new|grad\w*|intern\w*|entry|jobs?|roles?)\b)|(?<=\blevel )ME\b")
 _SENTENCE = re.compile(r"[;\n|]|(?<=\w{3})[.!?](?=\s|$)|\bbut\b", re.I)
 _NOT = re.compile(
@@ -63,7 +78,11 @@ _NOT = re.compile(
     re.I,
 )
 _UNABLE = re.compile(r"(?:ca|wo)n['\u2019]?t|never|without", re.I)  # "can't lift, driver or cook" lists what they want
-_AGAIN = re.compile(rf"\b(?:i\s+)?{_WANTING}", re.I)
+_AGAIN = re.compile(  # with what may stand between a "no" and its verb: "I no longer want", "not super interested"
+    r"\b(?:(?:i|longer|ever|even|actually|actively|currently|especially|honestly|particularly|personally|super)\s+)*"
+    + _WANTING,
+    re.I,
+)
 _OR = re.compile(r"\s+(?:or|and|nor)\s+", re.I)
 _LEADING = re.compile(r"^\s*(?:(?:or|and|nor)\b\s*)+", re.I)
 _LEVEL = re.compile(
@@ -80,7 +99,7 @@ _ASIDE = frozenset(
     "employer opportunity opportunities hours pay pays paying salary least minimum remote remotely hybrid onsite wfh "
     "flexible anywhere location relocate relocation based near close small big large startup startups start-up need "
     "needed require required degree visa visas sponsor sponsors sponsorship h1b h-1b starting asap soon usa has have "
-    "had hi hello hey thanks get getting am do does did doing go going rather d m ll ve re don doesn didn isn aren "
+    "had hi hello hey thanks get getting am do does did doing going rather d m ll ve re don doesn didn isn aren "
     "won".split()
 )
 # Common words that are part of what a job is called when they stand beside another: "social work", "full stack".
@@ -91,7 +110,9 @@ _HOURS = frozenset(
     "overnights overtime schedule shift shifts weekday weekdays weekend weekends call monday tuesday wednesday "
     "thursday friday saturday sunday mondays fridays saturdays sundays".split()
 )
-_TERMS = _HOURS | {"driving", "lifting", "travel", "traveling"}
+_TERMS = _HOURS | frozenset(
+    "driving lifting travel traveling heavy standing late early hour rotating split graveyard mandatory".split()
+)
 # Letters that are a state and also work (a PA, an MA, CT scans, the OR; an ME, ID badges): a state right after a town
 # or "in", and the last four also when they stand by themselves after a comma.
 _WORK_TOO = frozenset({"AR", "CT", "DE", "MA", "MD", "MT", "OR", "PA", "PR", "VA"})
@@ -108,10 +129,19 @@ _BEFORE = r"(?:\b(?:based\s+in|close\s+to|in|near|around|from|outside)\s+(?:the\
 
 def read(text: str) -> list[str]:
     """The kinds of job someone wants: "ML engineer, data analyst or MLOps, no sales" is three."""
+    return _read(text) or _read(_EASY_ABOUT.sub(", ", text))
+
+
+def _read(text: str) -> list[str]:
+    """The same, passing over all that someone doesn't mind."""
+    text = re.sub(r"\b[Ii](?:m|ve)\b|\b[Ii]d(?=\s+(?:like|love|prefer|rather|be)\b)", "I", text)  # "im a nurse"
+    text = re.sub(r"\bto\s+go\b|\bgo(?=\s+(?:into|back|anywhere)\b)", "to", text, flags=re.I)  # not the language Go
     text = re.sub(_IT + r"|^\s*or\b", lambda m: m.group().upper(), text, flags=re.I)  # "it support", "or nurse"
     text = re.sub(r"\bremote\s+sensing\b", "remote-sensing", text, flags=re.I)  # a trade, not a place to work
     text = re.sub(r"\bnon\s+(?=\w)", "non-", text, flags=re.I)
-    text = _BUT.sub("not", _without_places(_WAY.sub(" ", _AMOUNT.sub(" ", text))))
+    # "Non-sales" would bring sales jobs, and "non-CDL driver" is a job
+    text = re.sub(r"\bnon-(?!profit|cdl|destruct|emergen|ferrous)[\w-]+(?:\s+facing\b)?", " ", text, flags=re.I)
+    text = _BUT.sub(r"\1 not", _without_places(_WAY.sub(" ", _AMOUNT.sub(" ", text))))
     text = _ME.sub("mechanical engineer", text)
     out: list[str] = []
     for sentence in _SENTENCE.split(text):
@@ -161,8 +191,7 @@ def _more(parts: list[str]) -> int:
 
 def _unled(part: str) -> str:
     """A part without the "or" that it begins with, unless that is the operating room."""
-    m = _LEADING.match(part)
-    return part[m.end() :] if m and not m.group().strip().isupper() else part
+    return re.sub(r"^\s*(?:(?:[Oo]r|[Aa]nd|[Nn]or)\b\s*)+", "", part)
 
 
 def _is_job(part: str) -> bool:

@@ -220,7 +220,7 @@ class Poller:
                 except limits.HostPaused:  # refused on a later page: the newest postings are in
                     if not came or not source["backfilled"]:  # (a first read must know which postings are old)
                         raise
-                    reached_end[0] = False
+                    reached_end[0], source["cut"] = False, True
                     return came
                 reached_end[0] = bool(got.complete)
                 return got.listings
@@ -290,10 +290,16 @@ class Poller:
                     jitter = source["poll_every"] * random.uniform(0, 0.05)
                     conn.execute(
                         """
-                        UPDATE sources SET last_ok_at = %s, failures = 0, last_error = NULL, enabled = true,
-                          next_poll_at = %s WHERE id = %s
-                        """,
-                        (now, now + source["poll_every"] + jitter, source["id"]),
+                        UPDATE sources SET failures = 0, enabled = true, next_poll_at = %(next)s,
+                          last_ok_at = CASE WHEN %(cut)s THEN last_ok_at ELSE %(now)s END,
+                          last_error = CASE WHEN %(cut)s THEN 'challenge' END WHERE id = %(id)s
+                        """,  # after a read that was cut short, the next still has old postings to find (is_backfill)
+                        {
+                            "next": now + source["poll_every"] + jitter,
+                            "cut": source.get("cut", False),
+                            "now": now,
+                            "id": source["id"],
+                        },
                     )
                     run = {"seen": saved.seen, "new": saved.new, "closed": saved.closed}
                     self._record(conn, source, started, now, True, run, None)
@@ -434,7 +440,11 @@ class Poller:
             results = list(ex.map(lambda j: _quietly(checks.check_one, "unknown", self.pool, j, now), jobs))
         with self.pool.connection() as conn:
             scoping.forget(conn, now)
-        return {"checked": len(results), "closed": results.count("closed"), "stale": checks.close_stale(self.pool, now)}
+        return {
+            "checked": len(results) - results.count("later"),
+            "closed": results.count("closed"),
+            "stale": checks.close_stale(self.pool, now),
+        }
 
     def refresh_words(self, force: bool = False) -> bool:
         """Rebuild the search word list (appa.search.refresh_words), at most every `words_every`."""

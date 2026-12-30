@@ -197,12 +197,12 @@ SHARED_SERVERS = ("myworkdayjobs.com", "myworkdaysite.com")
 
 
 def closed_sql(host: str) -> str:
-    """SQL: whether single job pages of the host in this column or expression must wait: it is paused, or it showed a
-    browser check and none of its boards has been let in since. Boards ask first, as each has many jobs and one that is
-    refused lets the others go before it (run.py); 12 hours after the pause any page may ask."""
+    """SQL: whether single job pages of the host in this column or expression must wait: it is paused, or it
+    showed two or more browser checks in a row and its pause ended less than an hour ago. Its boards ask first then:
+    each has many jobs, and one that is refused lets the others go before it (run.py)."""
     return f"""EXISTS (
         SELECT 1 FROM fetch_limits f WHERE f.host = {host}
-          AND f.paused_until > now() - CASE WHEN f.challenges > 0 THEN interval '12 hours' ELSE interval '0' END)"""
+          AND f.paused_until > now() - CASE WHEN f.challenges > 1 THEN interval '1 hour' ELSE interval '0' END)"""
 
 
 def pace_key_sql(url: str) -> str:

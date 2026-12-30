@@ -292,7 +292,8 @@ def save_read(
         _, inserted = save_job(conn, source, x, now, out.backfill, settings, again.get(x.key))
         out.new += inserted
     last, low_reads = source["last_count"], 0
-    if last and out.seen < last / 2 and source["complete"] and not complete:
+    cut_short = bool(last and out.seen < last and source["complete"] and not complete)
+    if cut_short and out.seen < last / 2:
         # A read cut short (an error, a page cap) says nothing about the board's real size: it neither counts
         # toward the new normal nor replaces the usual count.
         out.low, low_reads = True, source["low_reads"]
@@ -308,6 +309,6 @@ def save_read(
         out.discovered = sources.add_boards(conn, sources.discovered(rows), settings)
     conn.execute(
         "UPDATE sources SET last_count = %s, low_reads = %s, backfilled = true WHERE id = %s",
-        (last if out.low else out.seen, low_reads, source["id"]),
+        (last if out.low or cut_short else out.seen, low_reads, source["id"]),
     )
     return out
