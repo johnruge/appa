@@ -4,7 +4,7 @@ appa lists U.S. jobs for people starting out (new grads, entry level, interns), 
 
 Tags (level, visa, workplace, salary...) come from written rules over the posting's own words, never from AI. A tag is set only when the posting says it plainly; "unknown" or "not_mentioned" means the posting didn't say. Treat those as unknown, not as no.
 
-No key or login. Every request is a plain GET on this site and answers JSON.
+No key or login. Every request is a plain GET on this site, except matching a résumé (a POST), and answers JSON.
 
 ## Search jobs
 
@@ -40,6 +40,14 @@ duties and asks: up to 10 lines each in the posting's own words, what the person
 Quote the evidence when you tell the person why a job fits.
 posting_read: false means appa has only the title so far, not the posting: the level is a guess from the title, and "unknown", "not_mentioned" or null says nothing yet. Read the employer's page before you recommend the job.
 
+## Match a résumé
+
+POST /api/match  with Content-Type: application/json and {"resume": "...", "want": "..."}  ->  {jobs: [...], total_estimate, reading}
+
+The best-fitting jobs first, at most 300, compared by words and by meaning. Give either text or both; both is best. resume: up to 12,000 characters. want: what kind of job, in up to 200 characters ("ML inference engineer"). The parameters of /api/jobs work here too, in the address, with page instead of cursor. Each job also has why (words of the résumé that its posting has) and copies (how many other places have the same posting).
+Before you send a résumé, ask the person, and take out their name, contact details, schools and dates: they don't help. The server doesn't store what you send.
+The order is a suggestion, not a check: read each posting's facts before you recommend it.
+
 ## Counts and freshness
 
 GET /api/facets  ->  how many jobs each filter value has, under the same parameters as /api/jobs.
@@ -48,7 +56,7 @@ GET /api/stats   ->  open jobs, new today, and when the board was last read.
 
 ## Manners
 
-- At most 120 requests a minute and 5,000 a day for each of /api/jobs, /api/jobs/{id} and /api/facets, and 30 a minute for /api/places (it changes every few minutes at most; fetch it once). Too many answers 429 with a Retry-After header in seconds; wait that long and try again.
+- At most 120 requests a minute and 5,000 a day for each of /api/jobs, /api/jobs/{id} and /api/facets, 30 a minute for /api/places (it changes every few minutes at most; fetch it once), and 20 a minute and 400 a day for /api/match. Too many answers 429 with a Retry-After header in seconds; wait that long and try again.
 - Ask for what you need: filter on the server instead of paging through everything.
 - Link the person to the job's url so they apply on the employer's own page.
 

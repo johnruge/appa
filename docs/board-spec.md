@@ -133,6 +133,20 @@ The short quotes on a job's page are its main points: up to 10 duties and 10 req
 and together at most a third of the posting. The page says how many others the posting has. `appa.tags.points` picks them by rule from the posting's own sections, the
 poller saves them in `job_points`, and `appa_web` reads only those. A posting with no clear sections has none.
 
+## Matching a résumé
+
+`POST /api/match` puts the public jobs that fit someone first, under the board's filters. Why it works this way, and
+how well: [matching.md](matching.md).
+
+- The page reads the file in the browser and takes out the name, contact details, schools, places and dates. Only the
+  text left is sent. The server never writes it to the database, a file or a log; for 5 minutes it keeps, in memory and
+  under a hash, what it worked out from it, for the next page of the list.
+- Each posting is read once, when its text arrives: its words are counted and the model turns it into 256 numbers, both
+  kept in `job_match`. A changed posting is read again, copies of a posting are read once, and the row goes when its job
+  closes. Nothing is computed again because the board changed.
+- `appa_web` holds the rows in memory and may read only them, not posting text.
+- The model runs in the poller and the API on the server's own CPU. Without its files, matching goes by words alone.
+
 ## Interfaces
 
 - `appa.core.normalize.search_text(s)`: the one normalizer for titles, at save and at query time.
@@ -140,7 +154,8 @@ poller saves them in `job_points`, and `appa_web` reads only those. A posting wi
 - `appa.search.refresh_words(conn)`: rebuilds `title_words` (the poller calls it after reads).
 - `appa.search.find(conn, Query) -> Page` and `appa.search.read(q: str) -> Reading` (how the
   query was understood).
-- API (all GET, JSON, no login, rate-limited):
+- `appa.match.board.Board.match(asked, allowed)`: the order; `appa.match.model`: the small language model.
+- API (JSON, no login, rate-limited; GET except `/api/match`):
   - `/api/jobs` with `q`, `level` (comma list), `window` (`1d`, `3d`, `7d`, `30d`, `90d`, `week`
     and `month` for this week (from Monday) or month so far, `all`, a month `2026-11`, a day
     `2026-12-27` or a range `2026-12-01..2026-12-27`; a past month, day or range includes jobs that
@@ -151,6 +166,9 @@ poller saves them in `job_points`, and `appa_web` reads only those. A posting wi
     new jobs shift them, so a program should follow the cursor). Returns `{jobs, next_cursor, reading, total_estimate}`.
   - `/api/jobs/{id}`: one job with its main points (`duties` and `asks`, both possibly empty, and `more_points`, how many others the posting has), its evidence, both dates, sources and when it was last checked, and
     `posting_read`: false while appa has only the title (the page then says "Not read yet", not "Not stated").
+  - `POST /api/match` with `{resume, want}` (12,000 and 200 characters at most, either may be empty) and the same filters
+    in the address: at most 300 jobs, best first. Each also has `why` (the person's words that the posting has) and
+    `copies` (the same posting in other places).
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.
   - `/api/places`: every U.S. state and city with live jobs and its count, most first (reused for 5 minutes).
   - `/api/stats`: jobs live, new today, sources read in the last day, last read time.

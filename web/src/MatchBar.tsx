@@ -19,8 +19,14 @@ export function goesBy({ resume, want }: Mine): string {
 /** The line under the search: a button to add a résumé; with one, the order of the list and a way to change it. */
 export function MatchBar({ mine, on, sort, keep }: Props) {
   const [open, setOpen] = useState(false);
+  const bar = useRef<HTMLDivElement>(null);
+  const closed = () => {
+    setOpen(false);
+    // The button that opened the panel may have made way for another: the focus goes to the one that is there now.
+    requestAnimationFrame(() => bar.current?.querySelector<HTMLButtonElement>("[aria-haspopup]")?.focus());
+  };
   return (
-    <div className="match">
+    <div className="match" ref={bar}>
       {mine
         ? <>
             <div className="order" role="group" aria-label="Order of the jobs">
@@ -28,13 +34,13 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
               <button type="button" aria-pressed={!on} onClick={() => sort(false)}>Newest</button>
             </div>
             <p className="small">{on ? `Matched to ${goesBy(mine)}.` : `Best match goes by ${goesBy(mine)}.`}</p>
-            <button type="button" className="quiet" onClick={() => setOpen(true)}>Change</button>
+            <button type="button" className="quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>Change</button>
           </>
         : <>
             <button type="button" className="pill" aria-haspopup="dialog" onClick={() => setOpen(true)}>Match my résumé</button>
-            <p className="small">Puts the jobs that fit you first. Your file stays on your computer.</p>
+            <p className="small">Puts the jobs that fit you first. The file stays on your device.</p>
           </>}
-      {open && <Panel mine={mine} keep={keep} onClose={() => setOpen(false)} />}
+      {open && <Panel mine={mine} keep={keep} onClose={closed} />}
     </div>
   );
 }
@@ -92,7 +98,7 @@ function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine |
         <textarea id={`${id}-resume`} value={resume} rows={12} spellCheck={false} placeholder="Paste your résumé here"
           onChange={(e) => setResume(e.target.value)} />
         <p className="small">
-          The file is read on your computer and never sent. The text above, without your name and contact details, is sent to
+          The file is read on your device and never sent. The text above, without your name and contact details, is sent to
           put the jobs in order; our server doesn't store it. It stays in this browser until you remove it.
         </p>
       </form>

@@ -70,6 +70,14 @@ def fill(conn: Connection, limit: int) -> int:
     return len(rows)
 
 
+def forget(conn: Connection) -> int:
+    """Remove the rows of jobs that closed or are no longer shown, so that neither the table nor the website's memory
+    grows for ever; returns how many. A job that opens again gets a new row."""
+    return conn.execute(
+        "DELETE FROM job_match m USING jobs j WHERE j.id = m.job_id AND (j.closed_at IS NOT NULL OR NOT j.public)"
+    ).rowcount
+
+
 def read(pool: ConnectionPool, model: Model, limit: int) -> int:
     """Have the model read up to `limit` jobs it hasn't read, the newest first; returns how many it was asked for."""
     with pool.connection() as conn:

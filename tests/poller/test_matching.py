@@ -114,6 +114,27 @@ def test_a_deleted_job_takes_its_row_along(poller, pg, board):
     assert _rows(pg) == {}
 
 
+def test_a_closed_job_loses_its_row_and_gets_one_again_when_it_opens(poller, pg, board, clock):
+    _load(poller, pg, board, [
+        gh(n, title=title, description=f"{ABOUT} {title}") for n, title in enumerate(("Cashier", "Welder", "Cook"), 1)
+    ])  # fmt: skip
+    model = Counting()
+    poller.match_jobs(model)
+    assert len(_rows(pg)) == 3
+    with pg.connect("poller") as c:
+        c.execute("UPDATE jobs SET closed_at = %s WHERE title = 'Cashier'", (clock(),))
+        c.execute("UPDATE jobs SET public = false WHERE title = 'Welder'")
+    clock.advance(hours=1)
+    poller.match_jobs(model)
+    assert [title for title, _ in _rows(pg)] == ["Cook"]
+    with pg.connect("poller") as c:
+        c.execute("UPDATE jobs SET closed_at = NULL WHERE title = 'Cashier'")
+    clock.advance(minutes=2)
+    poller.match_jobs(model)
+    rows = _rows(pg)
+    assert len(rows) == 2 and all(r["vec"] for r in rows.values())
+
+
 def test_the_website_cannot_change_rows(pg):
     import psycopg
     import pytest

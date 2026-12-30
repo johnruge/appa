@@ -136,6 +136,7 @@ class Poller:
         self._words_at: datetime | None = None
         self._points_done_at: datetime | None = None
         self._matched_at: datetime | None = None
+        self._swept_at: datetime | None = None
 
     def close(self) -> None:
         """Put the HTTP transport back and close the pool."""
@@ -354,8 +355,13 @@ class Poller:
 
     def match_jobs(self, reader: model.Model | None) -> int:
         """Write the résumé-matching rows of one batch of jobs, then have the language model read a few; returns how
-        many it moved on. Like the points queue, it looks for jobs without a row at most every `match_rest`."""
+        many it moved on. Like the points queue, it looks for jobs without a row at most every `match_rest`, and
+        every `match_sweep` for rows whose job is gone."""
         now, done = self.clock(), 0
+        if not self._swept_at or now - self._swept_at >= self.settings.match_sweep:
+            with self.pool.connection() as conn:
+                matching.forget(conn)
+            self._swept_at = now
         if not self._matched_at or now - self._matched_at >= self.settings.match_rest:
             with self.pool.connection() as conn:
                 done = matching.fill(conn, self.settings.match_batch)

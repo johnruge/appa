@@ -62,6 +62,20 @@ def test_a_resume_finds_its_niche_and_says_why():
     assert len(first.why) == b.WHY and set(first.why) <= {"CUDA", "kernels", "vLLM", "TensorRT", "Served"}
 
 
+def test_filler_words_are_never_given_as_the_reason():
+    jobs = rows(
+        {
+            1: ("Acme", "Rigger", "You ran the crane and wrote reports."),
+            2: ("Acme", "Baker", "Bread."),
+            3: ("Acme", "Usher", "Doors."),
+        }
+    )
+    board = b.Board()
+    board.put(jobs)
+    [fit] = best(board, "Ran a crane. Wrote things.", allowed=(1, 2, 3))
+    assert fit.why == ("crane",)
+
+
 def test_only_allowed_jobs_come_back():
     assert [f.job_id for f in best(built(), "CUDA vLLM React", allowed=(2, 3))] == [2]
     assert best(built(), "CUDA", allowed=()) == []

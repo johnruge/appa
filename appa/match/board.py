@@ -23,7 +23,9 @@ TOO_COMMON = 0.2  # a word in more of the jobs than this says nothing about whic
 FEW = 50  # ...unless that is only a handful of jobs
 MOST_WANTS = 5  # "data analyst, business analyst" is two
 LISTED = 300  # the best jobs that are shown
-WHY = 4  # words that say why a job is in the list
+WHY = 4  # words that say why a job is in the list...
+# ...and never these: they are rare enough to count, but tell the reader nothing.
+_DULL = frozenset("ran wrote write went moved mostly anything replaced computer science ms m b.s m.s b.a m.a".split())
 
 # How the parts add up (they are each 0 to 1). Measured in docs/matching.md.
 BOTH = {"words": 0.25, "meaning": 0.25, "title": 0.25, "wanted": 0.25}
@@ -261,7 +263,9 @@ class _Hits:
             told: list[str] = []
             for _, word in sorted(by_job.get(job, ())):
                 low = word.lower()
-                if not any(low in t.lower() or t.lower() in low for t in told):  # not both "CI/CD" and "CD"
+                if low not in _DULL and not any(
+                    low in t.lower() or t.lower() in low for t in told
+                ):  # not both "CI/CD" and "CD"
                     told.append(word)
             out.append(tuple(told[:WHY]))
         return out

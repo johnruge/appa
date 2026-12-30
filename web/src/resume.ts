@@ -21,30 +21,45 @@ const PLACE = /\b[A-Z][A-Za-z.]+(?: [A-Z][a-z]+)*, (?:A[KLRZ]|C[AOT]|D[CE]|FL|GA
 const SCHOOL = /[^,;|·•\n]*\b(?:University|College|High School|Academy|Institute of)\b[^,;|·•\n]*/g;
 const ROLE = /\b(?:engineer|developer|analyst|nurse|manager|intern|designer|teacher|technician|student|assistant|specialist|accountant|scientist|consultant|associate|coordinator|representative|administrator|writer|resume|résumé|curriculum|vitae|summary|objective|experience|education|skills|projects)\b/i;
 
+const HEADING = /^\W*(?:my\s+)?(?:resume|résumé|cv|curriculum vitae)\W*$/i;
+
 /** The name a résumé starts with, or "" when its first line isn't one ("Maria Lopez, RN" is; "Data analyst" isn't). */
 export function nameIn(line: string): string {
   const name = (line.split(/\s*[,|·•–—]\s*|\s{2,}|\s-\s/)[0] ?? "").trim();
   const words = name.split(/\s+/);
-  const ok = words.length >= 2 && words.length <= 5 && words.every((w) => /^\p{Lu}[\p{L}.'’-]*$/u.test(w));
+  const ok = words.length >= 2 && words.length <= 5 && words.every((w) => /^["“'(]?\p{Lu}[\p{L}.'’-]*["”')]?$/u.test(w));
   return ok && !ROLE.test(name) ? name : "";
 }
+
+/** A part of a name as it may be written elsewhere: LOPEZ, Lopez. */
+const cased = (part: string) =>
+  [part, part.toUpperCase(), part.toLowerCase().replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toUpperCase())];
 
 /** A résumé without who the person is: no name, contact lines, addresses, schools, places or dates. What is left is
 what they can do, line by line. */
 export function clean(text: string): string {
   const lines = text.normalize("NFKC").replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim());
-  const first = lines.find(Boolean) ?? "";
+  const top = lines.filter(Boolean).slice(0, 6);
+  const first = top.find((l) => !HEADING.test(l)) ?? "";
   const name = nameIn(first);
+  // With contact details right under it, it is surely a name, so each part of it goes wherever it stands by itself.
+  const parts = name && top.some((l) => CONTACT.test(l)) ? name.match(/[\p{L}'’-]{3,}/gu) ?? [] : [];
+  const called = parts.length ? new RegExp(`(?<![\\p{L}])(?:${parts.flatMap(cased).join("|")})(?![\\p{L}])`, "gu") : null;
+  // Up there a part of it is also in the odd piece of a link that ran on to the next line.
+  const handle = parts.length ? new RegExp(`\\S*(?:${parts.join("|")})\\S*`, "giu") : null;
   const out: string[] = [];
   for (const [i, line] of lines.entries()) {
     let l = name ? line.split(name).join(" ") : line;
     if (i === lines.indexOf(first) && name && l.trim().length < 24) continue; // the name, and letters after it
+    if (called) l = l.replace(called, " ");
+    if (handle && top.includes(line)) l = l.replace(handle, " ");
     if (CONTACT.test(l)) {
       if (l.length <= 160) continue;
       l = l.replace(new RegExp(CONTACT.source, "gi"), " "); // a file whose lines all ran together
     }
     l = l.replace(STREET, " ").replace(PLACE, " ").replace(SCHOOL, " ").replace(DATE, " ");
     l = l.replace(/^[^\p{L}\p{N}.]+/u, "").replace(/\s*[|·•▪]\s*/g, ", ").replace(/(?:\s*[,–—-]\s*){2,}/g, ", ");
+    l = l.replace(/\(\s*[,–—-]*\s*\)/g, " ").replace(/\s+([,;:.)](?:\s|$))/g, "$1").replace(/,(?:\s*,)+/g, ",");
     l = l.replace(/\s+/g, " ").replace(/^[\s,–—-]+|[\s,–—-]+$/g, "");
     if (l || out.at(-1)) out.push(l);
   }
@@ -73,7 +88,7 @@ export async function readFile(file: Blob): Promise<string> {
     if (e instanceof FileProblem) throw e;
     throw new FileProblem("That file couldn't be read. Try a PDF or .docx, or paste the text.");
   }
-  if (text.replace(/\s/g, "").length < 100) throw new FileProblem("There is no text in that file; it may be a picture. Paste the text instead.");
+  if (text.replace(/\s/g, "").length < 100) throw new FileProblem("There is hardly any text in that file; it may be a picture. Paste the text instead.");
   return text;
 }
 

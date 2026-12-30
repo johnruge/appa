@@ -34,6 +34,25 @@ describe("clean", () => {
     expect(clean(got)).toBe(got);
   });
 
+  it("takes out parts of the name further down, nicknames, and a name under a heading", () => {
+    const got = clean('RESUME\nMARIA "MIA" LOPEZ-REED\nmia@example.com\nPapers\nM. Lopez-Reed, K. Ito. Cache eviction\nMia ran the Lopezian lab');
+    expect(got).not.toMatch(/maria|\bmia\b|lopez-reed/i);
+    expect(got).toContain("Cache eviction");
+    expect(got).toContain("Lopezian lab");
+  });
+
+  it("takes out the end of a link that ran on to the next line", () => {
+    expect(clean("Ana Quill\nana@example.com | github.com/a\nquill-dev\nSQL")).toBe("SQL");
+  });
+
+  it("tidies what is left where a date or number went", () => {
+    expect(clean("Ana Quill\nB.S. Nursing, May 2026, GPA 3.8, honors\nTutor (Sep 2024 - Present)\nUsed .NET, C++")).toBe("B.S. Nursing, GPA, honors\nTutor\nUsed .NET, C++");
+  });
+
+  it("leaves the words of a first line alone when nothing says it is a name", () => {
+    expect(clean("Machine Learning\nWrote Machine code, Learning Go")).toBe("Wrote Machine code, Learning Go");
+  });
+
   it("keeps a first line that isn't a name", () => {
     expect(clean("Data analyst who likes maps\nSQL")).toBe("Data analyst who likes maps\nSQL");
     expect(clean("Software Engineer\nPython")).toBe("Software Engineer\nPython");
@@ -52,7 +71,7 @@ describe("clean", () => {
 });
 
 describe("nameIn", () => {
-  it.each([["Maria Lopez, RN", "Maria Lopez"], ["JOSÉ O'NEIL-PARK", "JOSÉ O'NEIL-PARK"], ["Anh T. Nguyen | Boston", "Anh T. Nguyen"],
+  it.each([["Maria Lopez, RN", "Maria Lopez"], ["JOSÉ O'NEIL-PARK", "JOSÉ O'NEIL-PARK"], ["Anh T. Nguyen | Boston", "Anh T. Nguyen"], ['Ezekiel "Zeke" Tamayo', 'Ezekiel "Zeke" Tamayo'],
     ["Software Engineer", ""], ["Maria", ""], ["CURRICULUM VITAE", ""], ["I want to build things", ""]])("%s", (line, name) => {
     expect(nameIn(line)).toBe(name);
   });
@@ -103,7 +122,7 @@ describe("files", () => {
     for (const [data, says] of [
       [new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]), "older Word file"], [new Uint8Array([0xff, 0xfe, 0x00, 0x41]), "couldn't be read"],
       [zip("ppt/slides.xml", "x"), "isn't a Word document"], [new Uint8Array([0x50, 0x4b, 3, 4]), "couldn't be read"],
-      ["too short", "no text"], [new Uint8Array(11 * 1024 * 1024), "over 10 MB"],
+      ["too short", "hardly any text"], [new Uint8Array(11 * 1024 * 1024), "over 10 MB"],
     ] as [BlobPart, string][]) {
       const read = readFile(new Blob([data]));
       await expect(read).rejects.toThrow(FileProblem);

@@ -199,7 +199,7 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
           {job.company}
           {facts.terms && <span className="terms-line">{` · ${facts.terms}`}</span>}
         </p>
-        {job.why && job.why.length > 0 && <p className="why">In both: {job.why.join(", ")}</p>}
+        {job.why && job.why.length > 0 && <p className="why">Shared: {job.why.join(", ")}</p>}
       </div>
       <div className="where small">
         {facts.where && <p className="place" title={facts.where}>{facts.where}</p>}

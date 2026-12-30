@@ -19,7 +19,7 @@ export function AboutPage() {
         </section>
         <section>
           <h2>Tags you can trust</h2>
-          <p>Written rules, no AI. A tag is set only when the posting says it plainly; otherwise the page says "not stated".</p>
+          <p>Written rules set them, never AI. A tag is set only when the posting says it plainly; otherwise the page says "not stated".</p>
         </section>
         <section>
           <h2>Free, no login</h2>
@@ -63,6 +63,19 @@ export function AboutPage() {
           The box searches job titles. It forgives typos and knows short forms ("swe", "FDE"), and it says under the
           box how it read you. Level words like "intern" add that level; remove the chip to search them as plain
           words. Filters live in the address, so a view can be shared.
+        </p>
+      </details>
+
+      <details className="fold">
+        <summary>How résumé matching works</summary>
+        <p>
+          Your file is read in your browser and never sent. What is sent is its text, after your name, contact
+          details, schools and dates are taken out, plus what you say you want. Our server compares it with every
+          open job in two ways: by the words both have, and by meaning, with a small language model that runs on our
+          own server. No outside AI service is used, and we don't store it. It stays in your browser until you remove it.
+        </p>
+        <p>
+          The order is a suggestion. Each match shows the words it shares with your résumé, so you can judge it yourself.
         </p>
       </details>
 
