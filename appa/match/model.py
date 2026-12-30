@@ -105,13 +105,22 @@ class Tokenizer:
         return [*out[: most - 1], self._end]
 
 
+def _runtime():
+    """onnxruntime, with its reports to Microsoft switched off: they are on by default, and must be off before it loads.
+    Imported here, so that commands that don't match anything start without it."""
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+    import onnxruntime
+
+    onnxruntime.disable_telemetry_events()
+    return onnxruntime
+
+
 class Model:
     """The model, loaded. Safe to use from several threads; runs one batch at a time on one core."""
 
     def __init__(self, folder: Path):
         """Load the files in `folder`."""
-        import onnxruntime  # here, so that commands that don't match anything start without it
-
+        onnxruntime = _runtime()
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = options.inter_op_num_threads = 1
         options.enable_cpu_mem_arena = options.enable_mem_pattern = False  # give memory back between runs

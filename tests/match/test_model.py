@@ -1,5 +1,10 @@
 """The language model's tokenizer, and the model itself where its files are."""
 
+import builtins
+import os
+import types
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -36,6 +41,26 @@ def test_the_model_reads_points_or_the_start_of_the_text():
 def test_without_its_files_there_is_no_model(tmp_path, monkeypatch):
     monkeypatch.setenv("MODEL_DIR", str(tmp_path))
     assert m.load() is None
+
+
+def test_the_runtime_never_reports_to_microsoft(monkeypatch):
+    """Its reports are on by default. The switch works only if it is set before the first import, so one place imports it."""
+    at_import = []
+    fake = types.SimpleNamespace(disable_telemetry_events=lambda: at_import.append("off"))
+    monkeypatch.delenv("ORT_DISABLE_TELEMETRY", raising=False)
+    real_import = builtins.__import__
+
+    def load(name, *rest, **kw):
+        if name != "onnxruntime":
+            return real_import(name, *rest, **kw)
+        at_import.append(os.environ.get("ORT_DISABLE_TELEMETRY"))
+        return fake
+
+    monkeypatch.setattr(builtins, "__import__", load)
+    assert m._runtime() is fake and at_import == ["1", "off"]
+    monkeypatch.undo()
+    root = Path(m.__file__).parents[1]
+    assert [p.name for p in root.rglob("*.py") if "import onnxruntime" in p.read_text()] == ["model.py"]
 
 
 def test_the_real_model_knows_what_goes_together():
