@@ -30,14 +30,16 @@ _COMMON = frozenset(
     "very s t don now about above after again against before below between during further here there into out over "
     "under up down off through while if then else also able etc per via within across among including include includes "
     "using use used new day days week weeks month months year years time full part job jobs role position work working "
-    "works team teams company experience skills ability strong good great well help make made".split()
+    "works team teams company experience skills ability strong good great well make made".split()
 )
+# Two of those are also work, when they are in capitals: "IT support", "OR nurse". They count as words of their own.
+_CAPITALS = frozenset({"IT", "OR"})
 # Words nearly every résumé has. They say nothing about the job someone wants.
 _RESUME = frozenset(
     "communication teamwork leadership organized detail oriented motivated passionate problem solving fast paced "
     "environment excellent responsible interpersonal multitask member members gpa dean list club president university "
     "college school student students graduated expected coursework relevant education interests hobbies references "
-    "email phone linkedin github com example".split()
+    "email phone linkedin github com example help".split()
 )
 
 
@@ -68,7 +70,11 @@ def written(text: str) -> list[tuple[str, str]]:
     for raw in _TOKEN.findall(text):
         word = raw if raw.lower() == ".net" else raw.strip("./-&")
         parts = [word, *(p for p in re.split(r"[/-]", word) if len(p) > 1)] if "/" in word or "-" in word else [word]
-        out += [(stem(p.lower()), p) for p in parts if p and p.lower() not in _COMMON]
+        for p in parts:
+            if p in _CAPITALS:
+                out.append((p, p))
+            elif p and p.lower() not in _COMMON:
+                out.append((stem(p.lower()), p))
     return out
 
 

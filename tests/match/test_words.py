@@ -18,6 +18,12 @@ def test_names_of_tools_survive():
     assert {"ci/cd", "ci", "cd", "r&d"} <= set(got)
 
 
+def test_it_and_the_operating_room_are_work():
+    assert words.words("IT support, or help with it") == ["IT", "support", "help"]
+    assert words.words("Registered Nurse - OR") == ["register", "nurs", "OR"]
+    assert words.asked("Helped the ICU, OR and IT staff") == {"icu": 1, "OR": 1, "IT": 1, "staff": 1}
+
+
 def test_a_word_is_shown_as_it_was_written():
     assert dict(words.written("TensorRT and vLLM kernels")) == {
         "tensorrt": "TensorRT",

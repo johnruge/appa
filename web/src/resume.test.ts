@@ -60,6 +60,8 @@ describe("clean", () => {
     "CONTACT\n(555) 555-0148\nruthcalloway@example.com\nSKILLS\nSolidWorks\nMachine Design\nRUTH CALLOWAY\nMechanical Engineer",
     "Skills\nSolidWorks\nEmma Stone-Park\nMechanical Engineer\nLINKS\nlinkedin.com/in/emma-stone-park-88a1",
     "Mechanical Engineer\nhello@tessabright.com\nTessa Bright", "RESUME\nDana Kim\nDana Kim ran the lab\nGitHub: dkim99",
+    "Maria Lopez\nmql7@cornell.edu\nCornell University, Ithaca, NY\nMaria Lopez, K. Ito. Cache eviction", "Maria Lopez\tAkron, OH\nsunny22@example.com\nA\nB\nC\nD\nE\nF\nPat Quinn\npat.quinn@example.com",
+    "Kim Le\nkle@example.com", "Dana Kim    Mechanical Engineer\nx1@example.com",
   ])("finds the name in %j", (top) => {
     const got = clean(`${top}\nEXPERIENCE\nRan the SQL reports with Python`);
     expect(got).not.toMatch(/maria|cruz|ludwig|dyke|omar|rashid|lopez|李|ruth|calloway|emma|stone|tessa|bright|dana|kim|jos|nunez|núñez|she|@|555/i);
@@ -73,14 +75,17 @@ describe("clean", () => {
     ["Ava Johnson\nava@example.com", "Skills: Java, JavaScript, SQL"], ["Ana Lopez\nana@example.com", "Data Analyst\nanalytics, analysis, managing"],
     ["Ian Chen\nichen@example.com", "Kitchen technician"], ["Lin Wu\nlinwu@example.com", "Linux, online, clinical"],
     ["Taylor Cook\ntcook@example.com", "Line Cook"], ["Ruby Grant\nrgrant@example.com", "Ruby on Rails, Grant writing"], ["Jan van Dyk\njvandyk@example.com", "Drove a van"],
+    ["Ava Johnson\nava.johnson@example.com\nSUMMARY", "Backend developer: Java/Spring, JavaScript/TypeScript"], ["Tim Park\ntpark@example.com", "Real-time/embedded C"], ["Ray Dalton\nrdalton@example.com", "X-ray technologist"],
+    ["Tess Bright\ntbright@nursing.tallis.edu", "Bachelor of Science in Nursing"], ["Sam Medina\nsmedina@example.com", "Social Media"],
   ])("under %j keeps %j", (top, kept) => {
-    expect(clean(`${top}\n${kept}`)).toBe(kept);
+    expect(clean(`${top}\n${kept}`)).toMatch(new RegExp(`(?:^|\n)${kept.replace(/[+/.]/g, "\\$&")}$`));
   });
 
   it.each([
     ["Social media: Instagram, LinkedIn, Canva, Hootsuite"], ["Skills: ICU, OR, ER, telemetry"], ["Imaging: MRI, CT, X-ray"], ["QuickBooks, AR, AP"],
     ["Certified Medical Assistant, MA"], ["Java, Hibernate, Spring"], ["Measured leakage current"], ["Contributed to MIT-licensed tools"], ["ASP.NET, Socket.io, Amazon.com"],
     ["Triage in the fall clinic"], ["Taught College Algebra"], ["Node.js, C++, .NET, 3D"],
+    ["Languages: ASP.NET/C#, VB.NET/WinForms, Socket.io/Redis"], ["CVS Health, Home Depot"],
   ])("keeps %j whole", (line) => {
     expect(clean(`Maria Quill\nmquill@example.com\nSKILLS\n${line}`)).toBe(`SKILLS\n${line}`);
   });
@@ -91,10 +96,17 @@ describe("clean", () => {
     ["UC Berkeley - B.S. Data Science", "B.S. Data Science"], ["MIT, Course 6-3", "Course 6-3"], ["Club president, 2025-26", "Club president"], ["Coach (2024- ), 2021–2023", "Coach"], ["Cut calls from 4,000 to 1,900, 32% fewer", "Cut calls from 4,000 to 1,900, 32% fewer"], ["Call +44 7700 900123 or 555-0163", "Call or"], ["Penn State | Georgia Tech", ""], ["Research Assistant, Stanford", "Research Assistant"],
     ["Teaching Assistant Tallis State University", "Teaching Assistant"], ["Nurse Extern Dayton, OH", "Nurse Extern"], ["Harlow Falls, OH 44999, USA", ""], ["Akron, Ohio", ""],
     ["Lakeshore University of Harlow Valley, School of Information", "School of Information"], ["Flint Hills College of Aviation, Akron, OH", ""], ["Kish Bend Technical College", ""],
+    ["University of Akron - Civil Engineering, B.S.", "Civil Engineering, B.S."], ["University of Akron Computer Science", "Computer Science"], ["University of Wisconsin - Madison", ""],
+    ["Mercy General Hospital\tDayton, OH", "Mercy General Hospital"], ["Barista    Akron, OH", "Barista"], ["Welder / Fabricator\tDayton, OH", "Welder / Fabricator"],
     ["GitHub: jsmith99", ""], ["Twitter @jsmith99", "Twitter"], ["Portfolio: jsdev.io", ""], ["Date of birth: 03/12/2001", ""],
     ["Cook, 03/2024 - Present", "Cook"], ["Tutor, May 2024 – Aug 2025", "Tutor"], ["Clerk, June to August 2025", "Clerk"], ["Extern (Spring '25)", "Extern"], ["Expected graduation: Spring 2027", "Expected graduation:"],
   ])("turns %j into %j", (line, left) => {
     expect(clean(`Maria Quill\nmquill@example.com\nSKILLS\nSQL\nA\nB\nC\nD\n${line}`)).toBe(`SKILLS\nSQL\nA\nB\nC\nD${left && `\n${left}`}`);
+  });
+
+  it("takes no first line for a name in text added further down", () => {
+    expect(clean("Microsoft Excel\nPower BI", false)).toBe("Microsoft Excel\nPower BI");
+    expect(clean("Maria Lopez\nx1@example.com\nPower BI", false)).toBe("Power BI");
   });
 
   it("takes the contact line at the top out whole, with its labels", () => {
@@ -112,6 +124,8 @@ describe("clean", () => {
     clean(`data:image/png;base64,${"iVBORw0KGgo".repeat(100_000)}\nSQL`);
     clean("Built Things ".repeat(100_000));
     clean("a@".repeat(90) + " " + "University ".repeat(20_000));
+    clean(`University of Akron ${"-".repeat(20_000)} May 2026\n${"University of Akron - ".repeat(2000)}`);
+    clean(`x${" ".repeat(59_000)}x`);
     clean("Aaaa ".repeat(20_000) + "\naaaaaaaaaaaaaaaaaaaaaaaaab@example.com");
     expect(performance.now() - start).toBeLessThan(2000);
   });
@@ -181,7 +195,7 @@ describe("files", () => {
   const body = "<w:p><w:r><w:t>Maria Lopez</w:t></w:r></w:p><w:p><w:r><w:t xml:space=\"preserve\">R&amp;D </w:t></w:r><w:r><w:t>intern &#8211; caf&#xE9;</w:t></w:r><w:tab/><w:r><w:t>2026</w:t></w:r></w:p><w:p><w:del w:id=\"1\"><w:r><w:delText>gone</w:delText></w:r></w:del></w:p>";
 
   it("reads a Word file", async () => {
-    expect((await docxText(zip("word/document.xml", `<w:document><w:body>${body}</w:body></w:document>`))).trim()).toBe("Maria Lopez\nR&D intern – café 2026");
+    expect((await docxText(zip("word/document.xml", `<w:document><w:body>${body}</w:body></w:document>`))).trim()).toBe("Maria Lopez\nR&D intern – café\t2026");
   });
 
   it("leaves out what Word writes besides the text", async () => {

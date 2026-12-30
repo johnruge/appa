@@ -10,7 +10,7 @@ bigger model.
 - **People:** 48 invented résumés in 8 fields, from line cook to embedded firmware. 17 want something narrow
   ("ML inference engineer", "power systems protection").
 - **Grades:** AI graders read each suggested job next to the résumé and gave it 0 (wrong) to 3 (exactly right), without
-  knowing which method suggested it: 3,572 grades. A second grader redid 200 of them: 90% the same, 98% the same
+  knowing which method suggested it: 3,591 grades. A second grader redid 200 of them: 90% the same, 98% the same
   on good or not good.
 - **Score:** nDCG@10. 1.0 means the ten best jobs are on top in the right order. "Good" is the share of the top ten graded 2
   or 3; "wrong" is the share graded 0.
@@ -20,10 +20,10 @@ are noise.
 
 | What is compared | Score | Narrow wishes | Good | Wrong |
 |---|---|---|---|---|
-| **Words + small model, résumé + one line of what they want** (used) | **0.70** | 0.64 | 72% | 5% |
-| Words + small model, that line only (used when there is no résumé) | 0.68 | 0.63 | 70% | 9% |
+| **Words + small model, résumé + one line of what they want** (used) | **0.70** | 0.65 | 72% | 4% |
+| Words + small model, that line only (used when there is no résumé) | 0.68 | 0.63 | 71% | 10% |
 | Title search with three good searches per person (the search box) | 0.61 | 0.51 | 62% | 16% |
-| Words + small model, résumé only (used when there is no line) | 0.55 | 0.54 | 62% | 8% |
+| Words + small model, résumé only (used when there is no line) | 0.56 | 0.54 | 63% | 7% |
 | Words only, résumé only | 0.50 | 0.50 | 55% | 12% |
 | Small model only, résumé only | 0.49 | 0.41 | 55% | 13% |
 
@@ -46,7 +46,8 @@ software it scored 0.39, and the method used scored 0.73.
 1. **Words** (`appa/match/words.py`): each posting's words, cut to their stems and counted. Rare words count most (BM25).
 2. **Meaning** (`appa/match/model.py`): [mdbr-leaf-ir](https://huggingface.co/MongoDB/mdbr-leaf-ir) turns a posting into 256
    numbers; texts about the same thing get similar numbers. It runs on the CPU, in its 8-bit form.
-3. **What the person wants** is compared with the job's title and with its numbers.
+3. **What the person wants** is compared with the job's title and with its numbers. A level ("entry level nurse") counts a
+   little, never more than the job itself, as every job here is for people starting out.
 
 Each part is put on the same scale and added (`appa/match/board.py`):
 

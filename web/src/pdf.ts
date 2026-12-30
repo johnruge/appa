@@ -5,6 +5,7 @@ import worker from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 
 GlobalWorkerOptions.workerSrc = worker;
 const MAX_PAGES = 10;
+const WIDE = 12; // points: a gap this wide parts two things on a line, like an employer and its town
 
 /** Every line of text, top to bottom. */
 export async function pdfText(data: Uint8Array): Promise<string> {
@@ -23,7 +24,7 @@ export async function pdfText(data: Uint8Array): Promise<string> {
           lines.push(line);
           line = "";
         }
-        line += item.str;
+        line += !item.str.trim() && item.width > WIDE ? "\t" : item.str;
         if (item.str.trim()) y = here;
         if (item.hasEOL) {
           lines.push(line);

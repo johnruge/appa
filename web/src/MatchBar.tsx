@@ -80,7 +80,7 @@ function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine |
     if (text.length < 200 && !/\n.*\S/.test(text.trim())) return;
     e.preventDefault();
     const { selectionStart, selectionEnd } = e.currentTarget;
-    setResume((resume.slice(0, selectionStart) + clean(text) + resume.slice(selectionEnd)).slice(0, MAX_RESUME));
+    setResume((resume.slice(0, selectionStart) + clean(text, !resume.slice(0, selectionStart).trim()) + resume.slice(selectionEnd)).slice(0, MAX_RESUME));
     setSaid({ text: TAKEN_OUT });
   }
 

@@ -27,6 +27,12 @@ WHY = 4  # words that say why a job is in the list...
 # ...and never these: they are rare enough to count, but tell the reader nothing.
 _DULL = frozenset("ran wrote write went moved mostly anything replaced computer science ms m b.s m.s b.a m.a".split())
 
+# Every job here is for people starting out, so the level in "entry level nurse" says less than the nurse: a title that
+# has it too comes a little higher. How each level is written, and how many of its words a title needs.
+LEVELS = ((("grad", "graduat"), 1), (("junior", "jr"), 1), (("entry", "level"), 2))
+LEVEL = 0.25  # what the level counts, beside the other words together
+_LEVEL_WORDS = frozenset(w for names, _ in LEVELS for w in names) | {"new", "graduate"}
+
 # How the parts add up (they are each 0 to 1). Measured in docs/matching.md.
 BOTH = {"words": 0.25, "meaning": 0.25, "title": 0.25, "wanted": 0.25}
 RESUME = {"words": 0.5, "meaning": 0.5}
@@ -81,13 +87,26 @@ class _Block:
         self.vec = np.frombuffer(b"".join(r.vec or bytes(DIM) for r in rows), dtype=np.int8).reshape(-1, DIM)
         self.norm = np.linalg.norm(self.vec.astype(np.float32), axis=1)  # 0: the model hasn't read it yet
         self.live = np.ones(len(rows), dtype=bool)
+        self.used, n = np.unique(self.terms, return_counts=True)  # each word...
+        self.in_jobs = n.astype(np.int32)  # ...and how many live jobs have it
 
     def without(self, ids: np.ndarray) -> _Block:
         """The same block with these jobs switched off."""
         out = object.__new__(_Block)
         out.__dict__.update(self.__dict__)
-        out.live = self.live & ~np.isin(self.ids, ids)
+        off = self.live & np.isin(self.ids, ids)
+        out.live = self.live & ~off
+        gone, n = np.unique(self.terms[np.repeat(off, np.diff(self.starts))], return_counts=True)
+        out.in_jobs = self.in_jobs.copy()
+        out.in_jobs[np.searchsorted(self.used, gone)] -= n
         return out
+
+    def jobs_with(self, keys: np.ndarray) -> np.ndarray:
+        """How many live jobs have each of these words."""
+        if not len(self.used):
+            return np.zeros(len(keys), dtype=np.int64)
+        at = np.minimum(np.searchsorted(self.used, keys), len(self.used) - 1)
+        return np.where(self.used[at] == keys, self.in_jobs[at], 0)
 
     def rows(self) -> list[Row]:
         """The live rows again, for packing blocks together."""
@@ -160,8 +179,8 @@ class Board:
         keep = [b.live & np.isin(b.ids, allowed) for b in blocks]
         if not any(k.any() for k in keep):
             return []
-        want = dict.fromkeys((t for w in asked.wants for t in w), 1)
-        hits = _Hits(blocks, asked.words or want, want)
+        want = dict.fromkeys((t for w in asked.wants for t in _parted(w)[0]), 1)
+        hits = _Hits(blocks, asked.words or want, {*want, *(w for names, _ in LEVELS for w in names)})
         parts = {"words": hits.bm25()}
         if asked.wants:
             parts["title"] = hits.in_titles(asked.wants)
@@ -189,16 +208,15 @@ class Board:
 
 class _Hits:
     """Where the words that count for a person are in the jobs: for each place, which word, which job, and how much it
-    counts there. The words are chosen first, by counting the jobs each is in: noting down every place of every common
+    counts there. The words are chosen first, by how many jobs each is in: noting down every place of every common
     word of a long résumé would take more memory than the server has."""
 
     def __init__(self, blocks: Sequence[_Block], asked: dict[str, int], want: Iterable[str]):
         """Find the strongest of the words in `asked` (stems, and how often each is used) and every one in `want`."""
         want = set(want)
         names = list(dict.fromkeys([*asked, *want]))
-        in_jobs = np.zeros(len(names), dtype=np.int64)
-        for _, word, _ in _found(blocks, names):
-            in_jobs += np.bincount(word, minlength=len(names))
+        keys = words.hashed(names)
+        in_jobs = np.sum([b.jobs_with(keys) for b in blocks], axis=0)
         live = np.concatenate([b.live for b in blocks])
         self.length = np.concatenate([b.length for b in blocks])
         self.jobs = int(live.sum())
@@ -225,15 +243,20 @@ class _Hits:
     def in_titles(self, wants: Iterable[Sequence[str]]) -> np.ndarray:
         """For each job, how much of the best-matching want its title has, rare words counting more."""
         best = np.zeros(len(self.length))
-        at = {name: i for i, name in enumerate(self.names)}
         for want in wants:
-            mine = np.zeros(len(self.names))
-            for i in {at[term] for term in want if term in at}:  # (a word no job has says nothing)
-                mine[i] = self.rare[i]
+            main, levels = _parted(want)
+            mine = np.where(np.isin(self.names, main), self.rare, 0)  # (a word no job has says nothing)
             if mine.sum() > 0:
-                got = np.bincount(self.job[self.title], mine[self.word[self.title]], minlength=len(self.length))
-                best = np.maximum(best, got / mine.sum())
+                got = self._titles(mine) / mine.sum()
+                for names, needed in levels:
+                    has = self._titles(np.isin(self.names, names).astype(float)) >= needed
+                    got = got + LEVEL / len(levels) * (has & (got > 0))
+                best = np.maximum(best, got / (1 + LEVEL if levels else 1))
         return best
+
+    def _titles(self, worth: np.ndarray) -> np.ndarray:
+        """For each job, what the words in its title are worth together."""
+        return np.bincount(self.job[self.title], worth[self.word[self.title]], minlength=len(self.length))
 
     def why(self, jobs: np.ndarray, written: dict[str, str]) -> list[tuple[str, ...]]:
         """For each of these jobs, the person's words that brought it up most."""
@@ -321,10 +344,18 @@ def _sum(parts: dict[str, np.ndarray], shares: dict[str, float], chosen: np.ndar
 
 def wants(text: str) -> list[str]:
     """What someone says they want, one kind of job each: "ML engineer, data analyst or MLOps" is three."""
+    text = re.sub(r"\bit\b|^\s*or\b", lambda m: m.group().upper(), text, flags=re.I)  # "it support", "or nurse"
     # "or" parts two wishes only between them: "OR nurse" is an operating room nurse
     parts = re.split(r"[,;\n|]|(?<=[^\s,;|])\s+or\s+", text, flags=re.I)
     out = [" ".join(p.split()) for p in parts]
     return [p for p in out if words.words(p)][:MOST_WANTS]
+
+
+def _parted(want: Sequence[str]) -> tuple[list[str], list[tuple[tuple[str, ...], int]]]:
+    """What someone wants without its level, and the levels it names: "entry-level nurse" is a nurse. A wish that is
+    only a level is taken as it is."""
+    main = [t for t in want if not _LEVEL_WORDS.issuperset(t.split("-"))]
+    return (main, [(names, n) for names, n in LEVELS if not set(names).isdisjoint(want)]) if main else (list(want), [])
 
 
 def ask(resume: str, want: str, model: Model | None) -> Asked:
@@ -334,7 +365,7 @@ def ask(resume: str, want: str, model: Model | None) -> Asked:
     mine = words.asked(resume)
     return Asked(
         words=mine,
-        written=dict(reversed(words.written(f"{resume}\n{want}"))),  # a word's first use is kept
+        written=dict(reversed(words.written("\n".join([resume, *kinds])))),  # a word's first use is kept
         wants=tuple(tuple(dict.fromkeys(words.words(k))) for k in kinds),
         meaning=model.ask(" ".join(lines)) if model and mine else None,
         wanted=np.stack([model.ask(k) for k in kinds]) if model and kinds else None,

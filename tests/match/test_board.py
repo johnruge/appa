@@ -152,6 +152,26 @@ def test_wants_are_split():
     assert best(built(), "", "C++or Java, React") != []
 
 
+def test_what_someone_wants_is_read_as_they_mean_it():
+    jobs = {
+        1: ("A", "IT Support Technician", "Fix laptops."),
+        2: ("B", "Support Coordinator", "Help students. It is fun, or so they say."),
+        3: ("C", "Registered Nurse - OR", "Assist surgeons."),
+        4: ("D", "Registered Nurse", "Care for patients in it or near it."),
+        5: ("E", "Entry Level Sales - Remote", "Sell insurance."),
+        8: ("H", "New Graduate Accountant", "Close the books."),
+        9: ("I", "Accountant", "Close the books."),
+        6: ("F", "Help Desk Analyst", "Answer tickets."),
+        7: ("G", "Front Desk Associate", "Greet guests."),
+    }
+    board = b.Board()
+    board.put(rows(jobs))
+    for want, first in (("it support", 1), ("IT", 1), ("or nurse", 3), ("OR nurse", 3), ("entry level nurse", 4), ("entry-level nurse", 4),
+                        ("jr. nurse", 4), ("new grad nurse", 4), ("help desk", 6), ("entry level", 5),
+                        ("new grad accountant", 8), ("accountant", 9)):  # fmt: skip
+        assert best(board, "", want, allowed=tuple(jobs))[0].job_id == first, want
+
+
 def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):
     monkeypatch.setattr(b, "BLOCK", 50)
     vocab = [f"skill{i}" for i in range(1500)]
