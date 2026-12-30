@@ -65,10 +65,36 @@ def test_a_us_town_with_a_foreign_name_is_in_its_state(location, state):
 @pytest.mark.parametrize("location", [
     "San Jose, Costa Rica", "IN - Jaipur", "IN - India", "Perth, WA, Australia", "Milan, MI, Italy", "Amsterdam, NH",
     "India, Chennai, TN", "Brazil, Florianopolis, SC", "Remote - Brazil, IN", "Rue Saint Honore, Paris (50132)",
-    "Curitiba, PR, Brazil", "Bogotá, DC",
+    "Curitiba, PR, Brazil", "Bogotá, DC", "Fremantle, WA, Australia", "Las Rozas, MD, Spain", "Markham, ON, CA",
+    "Karlsruhe, BW, DE", "Nagpur, MH, IN", "Harlow, Essex", "Taunton, Somerset", "Glenrothes, Fife",
 ])  # fmt: skip
 def test_a_foreign_region_code_is_not_a_us_state(location):
     assert scope.where(location).side == "abroad"
+
+
+def test_a_country_field_abroad_is_not_beaten_by_a_region_code():
+    for location, country in (("Fremantle, WA, Australia", "Australia"), ("Milano, MI, Italy", "Italy")):
+        assert scope.where(location, country).side == "abroad"
+
+
+def test_a_us_town_counts_beside_cities_abroad_unless_it_has_a_real_namesake():
+    for location in ("Santa Monica; London", "Boulder; Berlin", "California; London", "Puerto Rico; Colombia",
+                     "Mecca, CA", "Kent, WA", "Colchester, VT"):  # fmt: skip
+        assert scope.where(location).side == "us", location
+    for location in ("California", "Florida", "Puerto Rico", "Boulder", "Costa Mesa"):
+        assert scope.where(location, board=scope.Board(8, 12)) == ("us", "location", True), location
+
+
+def test_a_town_after_de_is_checked_with_the_page_unless_it_is_in_delaware():
+    assert scope.where("DE - Oberlahr") == ("us", "location", False)
+    assert scope.where("DE - Wilmington").sure and scope.where("Wilmington, DE").sure
+
+
+def test_latin_america_is_not_the_us():
+    assert scope.where("Remote - Latin America").side == scope.where("South America").side == "abroad"
+    for location in ("Americas", "Remote-North & South America", "North America, South America, Europe REMOTE"):
+        assert scope.where(location).side == "us"
+    assert scope.where("Remote", title="Spanish (Latin America) Language Data Contributor").side == "remote"
 
 
 def test_a_country_in_the_title_is_checked_with_the_page_when_the_location_only_counts():

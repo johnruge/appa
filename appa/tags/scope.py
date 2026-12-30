@@ -58,7 +58,8 @@ ABROAD_AREAS = re.compile(
     r"Caribbean|Baltics?|Southeast Asia|Western Europe|Eastern Europe)\b"
 )
 US_AREAS = re.compile(
-    r"\b(?:Americas?|AMER|NAM|NAMER|North America|Nationwide|Pacific Time|Eastern Time|Central Time|Mountain Time|"
+    r"\b(?:(?<!Latin )(?<!South )(?<!Central )Americas?|North (?:&|and) South America|"
+    r"AMER|NAM|NAMER|North America|Nationwide|Pacific Time|Eastern Time|Central Time|Mountain Time|"
     r"PST|EST|CST|MST|[EPCM]T time ?zones?|U\.?S\.? (?:citizens?|residents?|based)|Midwest|West Coast|East Coast|"
     r"New England|Mid-?Atlantic|Bay Area|Tri-?State)\b"
 )
@@ -243,7 +244,7 @@ def where(location: str, country: str = "", title: str = "", text: str = "", boa
     sides = _sides(location)
     if "us" in sides and (not codes or _surely_us(location, codes)):  # one of its places is enough
         if codes or board.abroad <= max(board.us, 4) or not all(map(place.doubtful, place._parts(location))):
-            return Where("us", "location")
+            return Where("us", "location", bool(codes) or not place.code_first(location))
         sides = frozenset()  # "Warwick", from a company whose other jobs are in England
     if codes:
         return Where("abroad", "source")
@@ -252,7 +253,8 @@ def where(location: str, country: str = "", title: str = "", text: str = "", boa
     if _foreign_script(location) or _foreign_script(title):
         return Where("abroad", "script")
     remote = only_remote(location)
-    for rule, words in (("location area", location), ("title", title)):
+    market = re.sub(r"\b(?:Latin|South|Central) America\b", "", title or "")  # whom it serves, or a kind of Spanish
+    for rule, words in (("location area", location), ("title", market)):
         named = _named(words)
         if named:  # "Officer (Scotland CI)" in "16 Locations" is in North Carolina: a page that can tell is asked
             sure = rule != "title" or "us" in named or remote

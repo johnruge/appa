@@ -278,6 +278,16 @@ _THEIR_REGIONS = {
 }  # fmt: skip
 
 
+# The same for codes in the middle, before the code of a country that is also a state's: "Markham, ON, CA".
+_REGION_CODES = {
+    "CA": set("ON QC BC AB MB SK NS NB NL PE".split()),
+    "DE": set("BW BY BE HB HH HE MV NI NW RP SL SN ST SH TH".split()),
+    "IN": set("MH KA TS TG HR UP GJ WB DL KL RJ PB AP".split()),
+}
+# English and Scottish counties, which are also the names of small U.S. towns.
+_COUNTIES = set("essex kent somerset fife norfolk suffolk devon cornwall dorset cumbria wiltshire middlesex".split())
+
+
 def _namesake(bits: list[str]) -> str | None:
     """The state of a U.S. town that has a country's name ("Lebanon, Pennsylvania", "PA - Lebanon", "Jamaica, Queens,
     NY"), or None."""
@@ -300,10 +310,17 @@ def _namesake(bits: list[str]) -> str | None:
 
 
 def doubtful(part: str) -> bool:
-    """Whether a place is only the name of a small U.S. town, which a list of foreign cities may use for another:
-    "Derby; London; Warwick" is England, not Rhode Island."""
-    c = world.city(part)
-    return bool(c and not c.big and part.strip().lower() not in CITIES)
+    """Whether a place is only the name of a U.S. town that has a namesake abroad, which a list of foreign cities may
+    mean: "Derby; London; Warwick" is England, not Rhode Island. "Boulder; Berlin" is still Colorado."""
+    c, low = world.city(part), part.strip().lower()
+    return bool(c and c.namesake and not c.big and low not in CITIES and low not in STATE_BY_NAME)
+
+
+def code_first(location: str) -> bool:
+    """Whether a location starts with DE and then names no town in Delaware: "DE - Oberlahr" is more likely Germany."""
+    _, bits = _bits(location or "")
+    towns = [c for b in bits[1:] if (c := world.city(b))]
+    return len(bits) > 1 and bits[0] == "DE" and not any("DE" in c.states for c in towns)
 
 
 def _one_place(part: str) -> tuple[str | None, str | None]:
@@ -329,6 +346,10 @@ def _one_place(part: str) -> tuple[str | None, str | None]:
         return bits[0], None  # "ID - Jakarta"
     if st := _namesake(bits):
         return "US", st
+    if len(bits) > 2 and bits[-2] in _REGION_CODES.get(bits[-1], ()):
+        return bits[-1], None
+    if len(bits) == 2 and bits[1].lower() in _COUNTIES and not ((c := world.city(bits[0])) and c.country == "US"):
+        return "GB", None  # "Harlow, Essex"
     country, state = _by_the_bits(bits, low)
     return (country, state) if country or state else _by_words(p, bits)
 
@@ -475,7 +496,7 @@ def _abroad_after(m: re.Match) -> bool:
     Australia"."""
     city, land = world.city(re.split(r"[,;]", m.string[: m.start()].rstrip(" ,"))[-1]), m.string[m.end() :]
     land = COUNTRIES.get(re.split(r"[,;]", land)[0].strip().lower())
-    return bool(city and land not in (None, "US") and city.country == land)
+    return land not in (None, "US") and (not city or city.country == land or m.group(1) not in city.states)
 
 
 def _city_list(part: str) -> list[str]:

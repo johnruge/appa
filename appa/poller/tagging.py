@@ -37,7 +37,7 @@ COLUMNS = (
 
 def visible_text(description: str | None) -> str:
     """The posting text a reader would see: HTML turned into text, hidden parts dropped, size capped."""
-    raw = description or ""
+    raw = re.sub("[\x00\ud800-\udfff]", "", description or "")  # characters Postgres refuses
     if _HTML.search(raw):
         raw, _hidden = html_to_text(raw)
     raw = _HIDDEN_LINE.sub("", raw)

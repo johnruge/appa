@@ -9,7 +9,8 @@ the U.S. states that have a city of that name. What it means is one of
     US      a U.S. city, but several states have one that size ("Springfield")
     GB      a city abroad (the biggest of that name; the country may be a guess, "abroad" isn't)
     ?       both the U.S. and another country have one that people would mean ("Cambridge", "Birmingham")
-A trailing + marks a big city, whose name is looked for inside longer text ("Bloom Austin HQ").
+A trailing + marks a big city, whose name is looked for inside longer text ("Bloom Austin HQ"). A trailing ~ marks a
+U.S. city that has a namesake abroad worth thinking of ("Warwick"), at least NAMESAKE of its size.
 Only GeoNames' own name of each city is kept: its lists of other spellings hold thousands of odd ones. The few
 English names that matter ("Cologne", "Bangalore") are in appa/tags/world.py.
 """
@@ -27,6 +28,7 @@ OUT = Path(__file__).resolve().parent.parent / "appa" / "tags" / "cities.tsv.gz"
 US_BIG, ABROAD_BIG = 150_000, 400_000  # people, for the + mark
 US_LEAN, ABROAD_LEAN = 1.5, 8.0  # times bigger than its namesake across the border before the name alone decides
 MIN_ABROAD = 15_000
+NAMESAKE = 0.1  # Santa Monica also has namesakes of 5,000 people, which nobody means
 # Names that are far more often an ordinary word in a location field than the city.
 WORDS = set(
     "mobile normal enterprise commerce union central industry campus university mission reading nice bath split field "
@@ -74,6 +76,7 @@ def main(path: str) -> None:
             means = abroad[0][1] + ("+" if most_abroad >= ABROAD_BIG else "")
         else:
             means = "?"
+        means += "~" if us and most_abroad and most_abroad >= NAMESAKE * most_us else ""
         lines.append(f"{name}\t{means}\t{states}\n")
     with gzip.GzipFile(OUT, "wb", mtime=0) as f:
         f.write("".join(lines).encode())

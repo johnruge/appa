@@ -340,6 +340,22 @@ def test_a_page_with_a_country_but_no_text_is_not_asked_forever(poller, pg, boar
     assert jobs(pg)["greenhouse:1"]["public"]
 
 
+def test_odd_characters_stop_neither_a_board_nor_a_page(poller, pg, board, pages, clock):
+    sid = add_board(pg)
+    unclear = gh(3, title="Clerk", location="2 Locations")
+    board.jobs["acme"] = [
+        gh(1, title="Analyst\x00 I", description=f"{US_TEXT}\x00"),
+        gh(2, title="Cook"),
+        unclear,
+    ]
+    pages[unclear.url] = Detail(text=f"A small team.\x00 {US_TEXT} \udc00")
+    assert read(poller, sid)["ok"]
+    for _ in range(4):
+        poller.work_queues()
+        clock.advance(hours=1)
+    assert {j["title"] for j in jobs(pg).values() if j["public"]} == {"Analyst I", "Cook", "Clerk"}
+
+
 def test_dropping_a_job_leaves_its_repost(poller, pg, board, clock):
     sid = add_board(pg)
     board.jobs["acme"] = [gh(1, title="Analyst"), gh(9)]

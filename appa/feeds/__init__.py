@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import logging
 import pkgutil
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -80,8 +81,8 @@ class Listing(BaseModel):
     @field_validator("company", "title", "location")
     @classmethod
     def _one_line(cls, v: str) -> str:
-        """Collapse whitespace so names and titles compare cleanly."""
-        return " ".join(v.split())
+        """Collapse whitespace so names and titles compare cleanly, without characters Postgres refuses."""
+        return " ".join(re.sub("[\x00\ud800-\udfff]", " ", v).split())
 
     @field_validator("hints")
     @classmethod

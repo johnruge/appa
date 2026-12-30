@@ -128,7 +128,7 @@ OTHER_NAMES = {
     "makati city": "PH", "city of makati": "PH", "quezon city": "PH", "tel aviv": "IL", "herzliya": "IL",
     "guatemala city": "GT", "hsinchu": "TW", "chiyoda": "JP", "chiyoda-ku": "JP", "minato-ku": "JP", "hinjewadi": "IN",
     "navi mumbai": "IN", "neuilly-sur-seine": "FR", "la défense": "FR", "canary wharf": "GB", "city of london": "GB",
-    "king abdullah economic city": "SA", "marigot": "MF",
+    "king abdullah economic city": "SA", "mecca": "SA", "marigot": "MF",
 }  # fmt: skip
 
 _LONG = {"st": "saint", "ft": "fort", "mt": "mount"}
@@ -144,6 +144,7 @@ class City(NamedTuple):
     state: str | None  # the U.S. state, when one city of that name is far bigger than the others
     big: bool  # big enough to look for inside longer text
     states: frozenset[str]  # every U.S. state with a city of that name
+    namesake: bool = False  # a U.S. city with a namesake abroad that people may mean ("Warwick")
 
 
 @lru_cache(maxsize=1)
@@ -164,16 +165,17 @@ def city(name: str) -> City | None:
     if got is None:
         return None
     means, _, states = got.partition("\t")
+    namesake, means = means.endswith("~"), means.rstrip("~")
     big, means = means.endswith("+"), means.rstrip("+")
     in_states = frozenset(filter(None, states.split(",")))
     if means == "?":
-        return City(None, None, False, in_states)
+        return City(None, None, False, in_states, namesake)
     country, _, state = means.partition("-")
-    return City(country, state or None, big, in_states)
+    return City(country, state or None, big, in_states, namesake)
 
 
 @lru_cache(maxsize=1)
 def big_cities() -> re.Pattern:
     """Matches the name of any big city whose name alone is clear, as whole words with their capitals."""
-    names = [n for n, v in _cities().items() if v.split("\t", 1)[0].endswith("+") and len(n) >= 4] + [*OTHER_NAMES]
+    names = [n for n, v in _cities().items() if "+" in v.split("\t", 1)[0] and len(n) >= 4] + [*OTHER_NAMES]
     return re.compile(r"\b(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True)) + r")\b", re.I)
