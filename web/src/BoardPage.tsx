@@ -2,7 +2,7 @@
 import { type FormEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jobAddress, rememberBoard } from "./address.ts";
 import type { Job, Reading } from "./api.ts";
-import { FilterPanel } from "./FilterPanel.tsx";
+import { FilterBar } from "./FilterBar.tsx";
 import { addressQuery, type Filters, MAX_PAGE, MAX_QUERY, readFilters } from "./filters.ts";
 import { jobsCount, LEVEL_NAMES, rowFacts, safeLink } from "./format.ts";
 import { go, Link, OutLink } from "./navigation.tsx";
@@ -94,9 +94,7 @@ export function BoardPage({ search }: { search: string }) {
     <>
       <header className="intro">
         <h1>Find jobs the day they're posted.</h1>
-        <p className="small">
-          <Freshness after=" · " /><Link href="/agents">Connect your agent →</Link>
-        </p>
+        <p className="small"><Freshness /></p>
       </header>
       <form role="search" action="/" method="get" onSubmit={submit}>
         <label className="unseen" htmlFor="q">Search job titles</label>
@@ -117,7 +115,7 @@ export function BoardPage({ search }: { search: string }) {
         <ReadingLine reading={board.reading} filters={filters} set={set} />
       </form>
 
-      <FilterPanel filters={filters} facets={facets} places={places} set={set} />
+      <FilterBar filters={filters} facets={facets} places={places} total={board.loading ? null : board.total} set={set} />
 
       <Results table={table} board={board} now={now} remember={remember} again={again} page={filters.page}
         address={(page) => boardAddress({ ...filters, page })} onTurn={() => { turned.current = true; }} />

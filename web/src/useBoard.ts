@@ -44,6 +44,9 @@ export function keepScroll(filters: Filters, scroll: Scroll) {
   if (board) keep(key, { ...board, scroll });
 }
 
+/** The jobs already on the page, kept (dimmed) while the next ones load, so the list doesn't blink. */
+const waiting = (board: Board): Board => ({ ...board, loading: true, problem: "" });
+
 /** The page of jobs these filters ask for, newest first, and a way to ask again after a failure. */
 export function useBoard(filters: Filters): [Board, () => void] {
   const key = apiParams(filters).toString();
@@ -57,7 +60,7 @@ export function useBoard(filters: Filters): [Board, () => void] {
       return;
     }
     const controller = new AbortController();
-    setCurrent({ key, board: EMPTY });
+    setCurrent((was) => ({ key, board: waiting(was.board) }));
     api.jobs(new URLSearchParams(key), controller.signal).then(
       (page) => {
         const board = { ...EMPTY, jobs: page.jobs, reading: page.reading, total: page.total_estimate, loading: false };
@@ -73,7 +76,7 @@ export function useBoard(filters: Filters): [Board, () => void] {
   }, [key, attempt]);
 
   const again = useCallback(() => setAttempt((n) => n + 1), []);
-  return [current.key === key ? current.board : (remembered(key) ?? EMPTY), again];
+  return [current.key === key ? current.board : (remembered(key) ?? waiting(current.board)), again];
 }
 
 /** The counts next to each filter option; null until they arrive (or if they can't be had). */

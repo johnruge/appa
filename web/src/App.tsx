@@ -9,7 +9,7 @@ import { useTitle } from "./parts.tsx";
 import { CODE_URL, MAKER } from "./site.ts";
 import { useTheme } from "./theme.ts";
 
-/** The whole site: one page at a time, chosen by the address, and a footer with one safety note. */
+/** The whole site: one page at a time, chosen by the address, under one bar. */
 export function App() {
   useAddress();
   const page = readAddress(location.pathname);
@@ -41,12 +41,6 @@ export function App() {
         {page.name === "agents" && <AgentsPage />}
         {page.name === "missing" && <MissingPage />}
       </main>
-      <footer>
-        <p>
-          <strong>Apply only on the employer's own site.</strong> A real employer won't ask you to pay, or for bank or
-          ID details before an offer. If a posting looks off, look the company up first.
-        </p>
-      </footer>
     </>
   );
 }
