@@ -52,8 +52,7 @@ export function Posting({ job }: { job: JobDetail }) {
     <OutLink href={link} className="apply-button" label={`Apply on ${job.company}'s own site (opens a new tab)`}>Apply</OutLink>
   );
   const note = job.closed ? "The employer has taken this job down, so it is kept here only as a record."
-    : !link ? "This job has no usable link."
-    : job.posting_read === false ? "appa hasn't read this posting yet, so the level is a guess from the title." : "";
+    : !link ? "This job has no usable link." : "";
 
   return (
     <article className="posting">

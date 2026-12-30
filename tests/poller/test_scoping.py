@@ -12,7 +12,7 @@ from psycopg import sql
 
 from appa import feeds
 from appa.feeds import Detail
-from appa.poller import scoping
+from appa.poller import describe, scoping
 from appa.tags import scope
 
 US_TEXT = "Reports to the lead. Benefits include a 401(k) match. We are an E-Verify employer."
@@ -219,30 +219,55 @@ def test_the_places_a_page_named_stay_when_the_list_only_counts_them(poller, pg,
     assert jobs(pg)["greenhouse:1"]["location"] == "Austin, TX; Dallas, TX"
 
 
-def test_a_job_that_looks_like_the_us_is_shown_while_its_page_is_asked(poller, pg, board, pages):
+def test_a_job_that_looks_like_the_us_is_hidden_too_until_its_page_is_asked(poller, pg, board, pages):
     sid = add_board(pg)
     x, y = gh(1, location="Main Hospital", description=US_TEXT), gh(2, location="Main Hospital", description=UK_TEXT)
     board.jobs["acme"] = [x, y]
     read(poller, sid)
     got = jobs(pg)
-    assert (got["greenhouse:1"]["country_check"], got["greenhouse:1"]["public"]) == ("ask", True)
+    assert (got["greenhouse:1"]["country_check"], got["greenhouse:1"]["public"]) == ("ask", False)
     assert (got["greenhouse:2"]["country_check"], got["greenhouse:2"]["public"]) == ("hold", False)
     pages[x.url] = Detail(US_TEXT, {"country": "US"})
     assert poller.describe_queue() == 1  # its text is saved, and its page is asked all the same
-    assert jobs(pg)["greenhouse:1"]["country_check"] == "ok"
+    assert jobs(pg)["greenhouse:1"]["country_check"] == "ok" and jobs(pg)["greenhouse:1"]["public"]
+
+
+def test_pages_of_jobs_that_only_wait_for_that_are_asked_first(poller, pg, board, pages):
+    """Jobs that may not be shown whatever their page says are asked last, even new-grad jobs and unclear places."""
+    secret, acme = add_board(pg, "secret", public_use="forbidden"), add_board(pg)
+    inside = "https://acme.wd5.myworkdayjobs.com/InternalCareers/job/NYC/Analyst_R1"
+    relisted = "https://www.linkedin.com/jobs/view/987654"
+    board.jobs["acme"] = [
+        gh(1, title="Analyst"),
+        gh(2, title="Analyst", location="Main Hospital"),
+        gh(3, title="Analyst", location="Main Hospital", description=US_TEXT),
+        gh(4, title="Analyst, New Grad").model_copy(update={"url": inside, "ats_job_id": "R1"}),
+        gh(5, title="Analyst, New Grad").model_copy(update={"url": relisted, "ats_job_id": "987654"}),
+    ]
+    board.jobs["secret"] = [
+        gh(6, title="Analyst, New Grad"),
+        gh(7, title="Analyst, New Grad", location="Main Hospital"),
+    ]
+    read(poller, acme)
+    read(poller, secret)
+    order = [j["url"] for j in describe.due(poller.pool, poller.settings, poller.clock())]
+    assert len(order) == 7
+    assert {u.split("/")[-1] for u in order[:3]} == {"1", "2", "3"}
 
 
 def test_a_page_that_never_answers_leaves_the_job_to_the_other_signs(poller, pg, board, pages, clock):
     sid = add_board(pg)
     board.jobs["acme"] = [
         gh(1, location="Main Hospital", description=US_TEXT), gh(2, location="Main Hospital", description="Help."),
+        gh(3),
     ]  # fmt: skip
     read(poller, sid)
     for _ in range(poller.settings.describe_tries):
         assert poller.describe_queue() == 0
         clock.advance(days=2)
     got = jobs(pg)
-    assert set(got) == {"greenhouse:1"} and got["greenhouse:1"]["country_check"] == "ok"
+    assert set(got) == {"greenhouse:1", "greenhouse:3"} and got["greenhouse:1"]["country_check"] == "ok"
+    assert got["greenhouse:1"]["public"] and not got["greenhouse:3"]["public"]  # the third has no text to show
     assert passed(pg)["greenhouse:2"]["why"] == "unknown"
 
 
@@ -338,7 +363,7 @@ def test_a_page_with_a_country_but_no_text_is_not_asked_forever(poller, pg, boar
         asked += poller.describe_queue()
         clock.advance(hours=1)
     assert asked == poller.settings.describe_tries
-    assert jobs(pg)["greenhouse:1"]["public"]
+    assert not jobs(pg)["greenhouse:1"]["public"]
 
 
 def test_odd_characters_stop_neither_a_board_nor_a_page(poller, pg, board, pages, clock):
@@ -346,7 +371,7 @@ def test_odd_characters_stop_neither_a_board_nor_a_page(poller, pg, board, pages
     unclear = gh(3, title="Clerk", location="2 Locations")
     board.jobs["acme"] = [
         gh(1, title="Analyst\x00 I", description=f"{US_TEXT}\x00"),
-        gh(2, title="Cook"),
+        gh(2, title="Cook", description="Cook lunch."),
         unclear,
     ]
     pages[unclear.url] = Detail(text=f"A small team.\x00 {US_TEXT} \udc00")

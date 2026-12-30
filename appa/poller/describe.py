@@ -1,10 +1,11 @@
 """The describe queue: fetch posting text for open jobs whose source didn't include it, with the feed's own
-detail() or describe(), and ask the page of jobs whose country isn't clear (appa/poller/scoping.py). Bounded per
-pass: jobs hidden until their page says where they are come first, then public jobs, then jobs whose title says
-new grad or entry (the title alone is often wrong about those), then jobs with no clear level, new ones before
-old. Each pass takes a few jobs from many hosts, and each request is paced per host (limits.py). A job whose text
-keeps failing is retried with growing waits and then left alone; a host that asks us to slow down is waited for,
-which isn't the job's failure. When text arrives the job is re-tagged.
+detail() or describe(), and ask the page of jobs whose country isn't clear (appa/poller/scoping.py). No job is shown
+before that, so the ones that only wait for it (jobs.waiting) come first, and the ones that may not be shown anyway
+last. Within each, jobs whose title says new grad or entry (the title alone is often wrong about those) go before jobs
+with no clear level, and new ones before old. Bounded per pass: each takes a few jobs from many hosts, and each request
+is paced per host (limits.py). A job whose text keeps failing is retried with growing waits and then left alone, hidden
+if it has no text; a host that asks us to slow down is waited for, which isn't the job's failure. When text arrives the
+job is re-tagged, and shown if it may be.
 """
 
 from __future__ import annotations
@@ -39,34 +40,33 @@ _NEED = (
     "CASE WHEN level IN ('new_grad', 'entry') THEN 0 WHEN level IN ('unconfirmed', 'intern', 'mixed') THEN 1 ELSE 2 END"
 )
 _DUE = f"""
-    WITH waiting AS (
-      SELECT id, public OR country_check = 'hold' AS public, first_seen_at,
-             CASE WHEN country_check = 'hold' THEN -1 ELSE {_NEED} END AS need, {limits.pace_key_sql("url")} AS host
+    WITH unread AS (
+      SELECT id, waiting, first_seen_at, {_NEED} AS need, {limits.pace_key_sql("url")} AS host
       FROM jobs
       WHERE (NOT has_text OR country_check <> 'ok') AND closed_at IS NULL AND describe_tries < %(tries)s
         AND (describe_after IS NULL OR describe_after <= %(now)s)),
     ranked AS (
-      SELECT w.*, row_number() OVER (PARTITION BY host ORDER BY public DESC, need, first_seen_at DESC, id) AS turn
-      FROM waiting w
-      WHERE NOT EXISTS (SELECT 1 FROM fetch_limits f WHERE f.host = w.host AND f.paused_until > now())),
+      SELECT u.*, row_number() OVER (PARTITION BY host ORDER BY waiting DESC, need, first_seen_at DESC, id) AS turn
+      FROM unread u
+      WHERE NOT EXISTS (SELECT 1 FROM fetch_limits f WHERE f.host = u.host AND f.paused_until > now())),
     picked AS (
-      SELECT j.id, r.need, r.turn, r.public FROM jobs j JOIN ranked r ON r.id = j.id
+      SELECT j.id, r.need, r.turn, r.waiting FROM jobs j JOIN ranked r ON r.id = j.id
       WHERE r.turn <= %(per_host)s
         AND (NOT j.has_text OR j.country_check <> 'ok') AND (j.describe_after IS NULL OR j.describe_after <= %(now)s)
         AND EXISTS (SELECT 1 FROM job_sightings js WHERE js.job_id = j.id)
-      ORDER BY r.public DESC, r.need, r.turn, j.first_seen_at DESC
+      ORDER BY r.waiting DESC, r.need, r.turn, j.first_seen_at DESC
       LIMIT %(n)s FOR UPDATE OF j SKIP LOCKED),
     leased AS (
       UPDATE jobs j SET describe_after = %(lease)s FROM picked p WHERE j.id = p.id
       RETURNING j.id, j.company, j.title, j.url, j.location, j.ats, j.ats_job_id, j.describe_tries,
-                p.public, j.first_seen_at, p.need, p.turn)
+                p.waiting, j.first_seen_at, p.need, p.turn)
     SELECT l.id, l.company, l.title, l.url, l.location, l.ats, l.ats_job_id, l.describe_tries,
            (SELECT array_agg(s.kind || ':' || s.name ORDER BY (s.kind = 'board') DESC)
             FROM job_sightings js JOIN sources s ON s.id = js.source_id WHERE js.job_id = l.id) AS feeds,
            (SELECT js.hints FROM job_sightings js JOIN sources s ON s.id = js.source_id
             WHERE js.job_id = l.id AND s.kind = 'board' ORDER BY js.last_seen_at DESC LIMIT 1) AS hints
     FROM leased l
-    ORDER BY l.public DESC, l.need, l.turn, l.first_seen_at DESC
+    ORDER BY l.waiting DESC, l.need, l.turn, l.first_seen_at DESC
 """
 
 
