@@ -39,7 +39,7 @@ export function Badges({ reposted, closed, closeMatch }: { reposted: boolean; cl
 }
 
 /** How big and fresh the board is, from /api/stats ("47,067 open jobs · 552 new today · updated 2 min ago"). */
-export function Freshness({ after = "" }: { after?: string }) {
+export function Freshness() {
   const [stats, setStats] = useState<Stats | null>(null);
   useEffect(() => {
     const stop = new AbortController();
@@ -48,5 +48,5 @@ export function Freshness({ after = "" }: { after?: string }) {
   }, []);
   if (!stats) return null;
   const read = stats.last_read_at ? ` · updated ${ago(stats.last_read_at)}` : "";
-  return <>{`${stats.jobs_live.toLocaleString("en-US")} open jobs · ${stats.new_today.toLocaleString("en-US")} new today${read}${after}`}</>;
+  return <>{`${stats.jobs_live.toLocaleString("en-US")} open jobs · ${stats.new_today.toLocaleString("en-US")} new today${read}`}</>;
 }

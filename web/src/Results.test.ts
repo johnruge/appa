@@ -28,8 +28,8 @@ function list(board: Partial<Board>, page = 1): string {
 test("a middle page says where it is and links to the pages around it", () => {
   const html = list({ jobs: [job], total: 480 }, 5);
   expect(html).toContain("480 jobs, newest first · page 5 of 10");
-  expect(html).toContain('href="/?page=4" aria-label="Previous page"');
-  expect(html).toContain('href="/?page=6" aria-label="Next page"');
+  expect(html).toContain('href="/?page=4" class="boxed" aria-label="Previous page"');
+  expect(html).toContain('href="/?page=6" class="boxed" aria-label="Next page"');
   expect(html).toMatch(/aria-label="Page 5" aria-current="page"/);
   expect(html).not.toContain("Show more");
 });

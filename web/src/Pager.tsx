@@ -23,19 +23,19 @@ type Props = { page: number; last: number; address: (page: number) => string; on
 /** Previous, the page numbers, and Next; nothing when there is only one page. */
 export function Pager({ page, last, address, onTurn }: Props) {
   if (last <= 1) return null;
-  const link = (to: number, words: string, label?: string) => (
-    <Link href={address(to)} keepScroll onClick={onTurn} aria-label={label} aria-current={to === page ? "page" : undefined}>{words}</Link>
+  const link = (to: number, words: string, label: string, className?: string) => (
+    <Link href={address(to)} keepScroll onClick={onTurn} className={className} aria-label={label} aria-current={to === page ? "page" : undefined}>{words}</Link>
   );
   return (
     <nav className="pager" aria-label="Pages">
-      <span className="turn">{page > 1 && link(page - 1, "← Previous", "Previous page")}</span>
+      {page > 1 && link(page - 1, "← Previous", "Previous page", "boxed")}
       <ol className="numbers">
         {pageNumbers(page, last).map((n, i) => (
           <li key={n || `gap ${i}`}>{n ? link(n, n.toLocaleString("en-US"), `Page ${n}`) : <span aria-hidden="true">…</span>}</li>
         ))}
       </ol>
       <span className="of small">{`Page ${page} of ${last}`}</span>
-      <span className="turn next">{page < last && link(page + 1, "Next →", "Next page")}</span>
+      {page < last && link(page + 1, "Next →", "Next page", "boxed")}
     </nav>
   );
 }

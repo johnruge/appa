@@ -24,14 +24,14 @@ export function JobPage({ id }: { id: number | null }) {
     return () => stop.abort();
   }, [id, attempt]);
 
-  const back = <p><Link href={lastBoard()}>← All jobs</Link></p>;
+  const back = <p className="back"><Link href={lastBoard()} className="boxed">← All jobs</Link></p>;
   if (problem) {
     return (
       <>
         {back}
         <h1>{problem}</h1>
         {id !== null && problem !== "There is no such job." && (
-          <p><button type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button></p>
+          <p><button type="button" className="boxed" onClick={() => setAttempt((n) => n + 1)}>Try again</button></p>
         )}
       </>
     );
@@ -41,32 +41,35 @@ export function JobPage({ id }: { id: number | null }) {
   return <>{back}<Posting job={job} /></>;
 }
 
-/** The job itself. */
+/** The job itself, framed like the list it came from: who and what with Apply on the right, the facts, the main points,
+and Apply again after them. */
 export function Posting({ job }: { job: JobDetail }) {
   const link = job.closed ? null : safeLink(job.url);
   const { duties = [], asks = [] } = job;
   const points = duties.length + asks.length > 0;
   const when = job.dropped_at ?? job.posted_at;
   const apply = link && (
-    <p className="apply">
-      <OutLink href={link} className="apply-button" label={`Apply on ${job.company}'s own site (opens a new tab)`}>Apply</OutLink>
-      <span className="small">{`on the employer's site${host(link)}`}</span>
-    </p>
+    <OutLink href={link} className="apply-button" label={`Apply on ${job.company}'s own site (opens a new tab)`}>Apply</OutLink>
   );
+  const note = job.closed ? "The employer has taken this job down, so it is kept here only as a record."
+    : !link ? "This job has no usable link."
+    : job.posting_read === false ? "appa hasn't read this posting yet, so the level is a guess from the title." : "";
 
   return (
     <article className="posting">
-      <h1>
-        {job.title}
-        <Badges reposted={job.reposted} closed={job.closed} />
-      </h1>
-      <p className="who">
-        {job.company}
-        {when && <span className="terms-line">{` · dropped ${dayOnly(when) ? formatDay(when.slice(0, 10)) : ago(when)}`}</span>}
-      </p>
-      {job.closed && <p className="small">The employer has taken this job down, so it is kept here only as a record.</p>}
-      {!link && !job.closed && <p className="small">This job has no usable link.</p>}
-      {apply}
+      <header>
+        <div>
+          <h1>
+            {job.title}
+            <Badges reposted={job.reposted} closed={job.closed} />
+          </h1>
+          <p className="who">
+            {job.company}
+            {when && <span className="terms-line">{` · dropped ${dayOnly(when) ? formatDay(when.slice(0, 10)) : ago(when)}`}</span>}
+          </p>
+        </div>
+        {apply}
+      </header>
 
       <dl className="glance" aria-label="At a glance">
         {jobFacts(job).map((fact) => (
@@ -77,10 +80,19 @@ export function Posting({ job }: { job: JobDetail }) {
         ))}
       </dl>
 
-      <Points title="What you'd do" points={duties} />
-      <Points title="What they ask for" points={asks} />
-      <p className="small">{note(job, points)}</p>
-      {points && apply}
+      {(note || points) && (
+        <div className="points">
+          {note && <p className="small">{note}</p>}
+          <Points title="What you'd do" points={duties} />
+          <Points title="What they ask for" points={asks} />
+        </div>
+      )}
+      {apply && points && (
+        <div className="end">
+          <span className="small">{`Opens ${host(link)}`}</span>
+          {apply}
+        </div>
+      )}
     </article>
   );
 }
@@ -89,20 +101,11 @@ export function Posting({ job }: { job: JobDetail }) {
 function Points({ title, points }: { title: string; points: string[] }) {
   if (points.length === 0) return null;
   return (
-    <section className="points">
+    <section>
       <h2>{title}</h2>
       <ul>{points.map((p, i) => <li key={i}>{p}</li>)}</ul>
     </section>
   );
-}
-
-/** Where the points come from, or why there are none. */
-function note(job: JobDetail, points: boolean): string {
-  if (points) return "The main points, quoted from the posting. The full description is on the employer's site.";
-  if (job.posting_read === false) {
-    return "appa hasn't read this posting yet. What's here comes from its title and listing, so check the level and the rest on the employer's site.";
-  }
-  return "The full description is on the employer's site.";
 }
 
 /** True for a time that stands for a whole day: boards give a posted day, which is kept at noon UTC. */
@@ -111,11 +114,11 @@ export function dayOnly(instant: string): boolean {
   return t.getUTCHours() === 12 && t.getUTCMinutes() === 0 && t.getUTCSeconds() === 0 && t.getUTCMilliseconds() === 0;
 }
 
-/** " (boards.greenhouse.io)" for a link, so people see where it goes. */
+/** The site a link goes to ("boards.greenhouse.io"), so people know before they click. */
 function host(link: string): string {
   try {
-    return ` (${new URL(link).host})`;
+    return new URL(link).host;
   } catch {
-    return "";
+    return "the employer's site";
   }
 }

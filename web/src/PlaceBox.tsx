@@ -13,7 +13,7 @@ export function PlaceBox({ places, chosen, onAdd }: Props) {
   const list = useId();
   const options = useMemo(() => suggest(places, text, chosen), [places, text, chosen]);
   const full = chosen.length >= MAX_PLACES;
-  const shown = open && !full && places.length > 0;
+  const shown = open && !full && places.length > 0 && text.trim() !== ""; // before that, the usual places are listed under the box
 
   function pick(p: Place) {
     onAdd(p.place);
@@ -30,7 +30,7 @@ export function PlaceBox({ places, chosen, onAdd }: Props) {
     } else if (e.key === "Enter") {
       e.preventDefault(); // the box is inside no form, but Enter must never submit the search
       const p = options[active];
-      if (shown && p && text.trim()) pick(p);
+      if (shown && p) pick(p);
     } else if (e.key === "Escape" && shown) {
       e.preventDefault(); // the first Escape closes the list, the next one the filter's choices
       setOpen(false);
@@ -79,7 +79,7 @@ export function PlaceBox({ places, chosen, onAdd }: Props) {
           ))}
         </ul>
       )}
-      {shown && text.trim() !== "" && options.length === 0 && (
+      {shown && options.length === 0 && (
         <span className="suggestions empty small" role="status">No open jobs there yet</span>
       )}
     </span>

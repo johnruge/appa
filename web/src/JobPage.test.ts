@@ -19,14 +19,15 @@ test("the page gives the main points as plain text, and Apply goes to the employ
   expect(html).toContain("<h2>What you&#x27;d do</h2><ul><li>Build &lt;b&gt;reports&lt;/b&gt; for the team.</li></ul>");
   expect(html).toContain("<h2>What they ask for</h2><ul><li>Comfort with SQL.</li></ul>");
   expect(html.match(/href="https:\/\/x\.example\/7"/g)).toHaveLength(2);
-  expect(html).toContain("quoted from the posting");
+  expect(html.match(/apply-button/g)).toHaveLength(2); // at the top and at the end
+  expect(html).toContain("Opens x.example");
 });
 
-test("a job with no points keeps its facts and Apply, and says why", () => {
+test("a job with no points keeps its facts and Apply, and one not read yet says so", () => {
   const html = page({ duties: [], asks: [] });
   expect(html).not.toContain("<h2>");
   expect(html).toContain("0–1 yrs");
-  expect(html.match(/apply-button/g)).toHaveLength(1);
+  expect(html.match(/apply-button/g)).toHaveLength(1); // one is enough on a page this short
   expect(page({ duties: undefined, asks: undefined, posting_read: false })).toContain("hasn&#x27;t read this posting yet");
 });
 
