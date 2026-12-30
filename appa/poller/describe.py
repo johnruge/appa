@@ -117,9 +117,10 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
             if page:
                 tagging.save_page(conn, job["id"], page, now)
             tagging.tag_safely(conn, job["id"])
-            if not page:  # its country may still be unclear: count the try, so its page isn't asked forever
+            if not page or not text:  # its country or text is still missing: count the try, or it's asked forever
                 conn.execute(
-                    "UPDATE jobs SET describe_tries = describe_tries + 1 WHERE id = %s AND country_check <> 'ok'",
+                    "UPDATE jobs SET describe_tries = describe_tries + 1 "
+                    "WHERE id = %s AND (country_check <> 'ok' OR NOT has_text)",
                     (job["id"],),
                 )
             _settle(conn, job["id"], now, settings)

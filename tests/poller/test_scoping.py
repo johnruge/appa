@@ -303,6 +303,43 @@ def test_tagging_old_jobs_again_drops_the_ones_abroad(poller, pg, board):
     assert set(jobs(pg)) == {"greenhouse:2"} and passed(pg)["greenhouse:1"]["why"] == "abroad"
 
 
+def test_a_job_dropped_before_its_board_was_read_again_gets_a_second_look(poller, pg, board, clock, monkeypatch):
+    """The first hours after these rules arrive: a saved job is judged with less than its board now says."""
+    sid = add_board(pg)
+    here = gh(9, title="Network Engineer", location="Hybrid", hints={"country": "United States"})
+    away = gh(8, title="Network Engineer", location="Hybrid", hints={"country": "Canada"})
+    board.jobs["acme"] = [here, away]
+    with monkeypatch.context() as before_the_rule:
+        before_the_rule.setattr(scoping.scope, "where", lambda *a: scope.Where("us", "source"))
+        read(poller, sid)
+    with pg.connect("poller") as c:  # as the migration leaves them
+        c.execute("UPDATE job_sightings SET digest = '', hints = hints - 'country'")
+        c.execute("UPDATE sources SET us_jobs = 0, abroad_jobs = 0")
+    _older(pg)
+    assert poller.retag() == 2 and jobs(pg) == {}
+    clock.advance(hours=6)
+    read(poller, sid)
+    assert set(jobs(pg)) == {"greenhouse:9"} and passed(pg)["greenhouse:8"]["digest"]
+    seen = judged(monkeypatch)
+    clock.advance(hours=6)
+    read(poller, sid)
+    assert seen == []  # the one abroad is settled now
+
+
+def test_a_page_with_a_country_but_no_text_is_not_asked_forever(poller, pg, board, pages, clock):
+    sid = add_board(pg)
+    x = gh(1, location="2 Locations", description="")
+    board.jobs["acme"] = [x]
+    pages[x.url] = Detail("", {"country": "US"})
+    read(poller, sid)
+    asked = 0
+    for _ in range(12):
+        asked += poller.describe_queue()
+        clock.advance(hours=1)
+    assert asked == poller.settings.describe_tries
+    assert jobs(pg)["greenhouse:1"]["public"]
+
+
 def test_dropping_a_job_leaves_its_repost(poller, pg, board, clock):
     sid = add_board(pg)
     board.jobs["acme"] = [gh(1, title="Analyst"), gh(9)]

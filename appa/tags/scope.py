@@ -78,6 +78,8 @@ US_SIGNS = re.compile(
     r"\bstate of (?:California|New York|Colorado|Washington)\b",
     re.I,
 )
+# The ones a U.S. company also puts under its jobs abroad ("Sales Associate, Gstaad").
+BOILERPLATE = re.compile(r"protected veterans?|veteran status|EEOC?", re.I)
 ABROAD_SIGNS = re.compile(
     r"[£₹]\s?\d|\b(?:GBP|INR|CAD|AUD|NZD|SGD|PLN|BRL|MXN|ZAR|AED|HKD|JPY)\b\s?[\d$]|[\d$]\s?(?:GBP|INR|CAD|AUD|NZD|SGD|PLN|"
     r"BRL|MXN|ZAR|AED|HKD)\b|\bC\$\s?\d|\bA\$\s?\d|\b\d+(?:\.\d+)?\s?(?:LPA|lakhs?|crores?)\b|"
@@ -117,9 +119,16 @@ def _sides(location: str) -> frozenset[str]:
     for part in place._parts(location):
         country, _ = place._one_place(part)
         if country:
-            out.add(_side(country))
+            out.add("us?" if country in US and place.doubtful(part) else _side(country))
+            bits = {re.sub(r"\s*\+\d+$", "", b).lower() for b in place._bits(part)[1]}
+            if bits & place.CITIES.keys() and bits & (place.FOREIGN_CITIES.keys() | {"singapore", "hong kong"}):
+                out.add("us")  # "London, SEA, New York", but not "San Jose, Costa Rica"
         elif not place.NOT_A_PLACE.fullmatch(part.strip(" ,()-")):
             out |= {_side(c) for b in place._bits(part)[1] if (c := place._one_place(b)[0])}
+    if "us?" in out:  # "Derby; London; Warwick" is England, not Rhode Island
+        out.discard("us?")
+        if "abroad" not in out:
+            out.add("us")
     if out == {"abroad"} and any(place._one_place(b)[0] == "US" for b in _state_bits(location)):
         out.add("us")  # "Austin TX, Chicago IL, London UK"
     return frozenset(out)
@@ -233,25 +242,31 @@ def where(location: str, country: str = "", title: str = "", text: str = "", boa
         return Where("us", "source")
     sides = _sides(location)
     if "us" in sides and (not codes or _surely_us(location, codes)):  # one of its places is enough
-        return Where("us", "location")
+        if codes or board.abroad <= max(board.us, 4) or not all(map(place.doubtful, place._parts(location))):
+            return Where("us", "location")
+        sides = frozenset()  # "Warwick", from a company whose other jobs are in England
     if codes:
         return Where("abroad", "source")
     if sides and not (mostly_us and _american_namesake(location)):
         return Where("abroad", "location", _spelled_out(location))
     if _foreign_script(location) or _foreign_script(title):
         return Where("abroad", "script")
+    remote = only_remote(location)
     for rule, words in (("location area", location), ("title", title)):
         named = _named(words)
-        if named:
-            return Where("us" if "us" in named else "abroad", rule)
-    remote = only_remote(location)
+        if named:  # "Officer (Scotland CI)" in "16 Locations" is in North Carolina: a page that can tell is asked
+            sure = rule != "title" or "us" in named or remote
+            return Where("us" if "us" in named else "abroad", rule, sure)
     if remote and (side := _title_place(title)):
         return Where(side, "title city")
     lines = [m.group(1) for m in PLACE_LINE.finditer(text or "")][:5]
     named = {s for line in lines for s in (_sides(line) | _named(line))}
     if named:
         return Where("us" if "us" in named else "abroad", "text line")
-    us, abroad = len(US_SIGNS.findall(text or "")), len(ABROAD_SIGNS.findall(text or ""))
+    signs = [m.group() for m in US_SIGNS.finditer(text or "")]
+    if not remote and board.abroad and 4 * board.abroad >= board.us and all(map(BOILERPLATE.fullmatch, signs)):
+        signs = []
+    us, abroad = len(signs), len(ABROAD_SIGNS.findall(text or ""))
     if us > abroad:
         return Where("us", "text", remote)
     if abroad > us or _foreign_language(text):

@@ -53,6 +53,38 @@ def test_one_place(location, want):
     assert place._one_place(location) == want
 
 
+@pytest.mark.parametrize("location, state", [
+    ("Jamaica, New York", "NY"), ("Lebanon, Pennsylvania", "PA"), ("Angola, New York", "NY"), ("Berlin, CT", "CT"),
+    ("Holland, Michigan", "MI"), ("Mexico, Missouri", "MO"), ("PA - Lebanon", "PA"), ("Milan, OH", "OH"),
+    ("Dublin, VA", "VA"), ("Jamaica, Queens, NY", "NY"), ("Malta, New York, United States", "NY"),
+])  # fmt: skip
+def test_a_us_town_with_a_foreign_name_is_in_its_state(location, state):
+    assert scope.where(location).side == "us" and f"US-{state}" in place.places(location, "")
+
+
+@pytest.mark.parametrize("location", [
+    "San Jose, Costa Rica", "IN - Jaipur", "IN - India", "Perth, WA, Australia", "Milan, MI, Italy", "Amsterdam, NH",
+    "India, Chennai, TN", "Brazil, Florianopolis, SC", "Remote - Brazil, IN", "Rue Saint Honore, Paris (50132)",
+    "Curitiba, PR, Brazil", "Bogotá, DC",
+])  # fmt: skip
+def test_a_foreign_region_code_is_not_a_us_state(location):
+    assert scope.where(location).side == "abroad"
+
+
+def test_a_country_in_the_title_is_checked_with_the_page_when_the_location_only_counts():
+    lebanon = scope.where("2 Locations", title="Job Fair in Lebanon, IN!")
+    assert (lebanon.side, lebanon.sure) == ("abroad", False)
+    assert scope.where("Remote", title="Survey Participants, Poland").sure
+
+
+def test_every_city_of_a_plain_list_is_a_place():
+    assert place.places("London, New York +1", "") == ("GB", "GB/London", "US", "US-NY", "US-NY/New York")
+    assert place.places("Delaware, OH, United States", "US") == ("US", "US-OH", "US-OH/Delaware")
+    assert place.places("Roseville, California, 95747", "US") == ("US", "US-CA", "US-CA/Roseville")
+    assert place.places("Derby; London; Warwick", "") == ("GB", "GB/London")  # not Rhode Island
+    assert "US-NY/Malta" in place.places("Malta, New York, United States", "")
+
+
 def test_a_list_of_cities_is_read_as_several_places():
     assert place.places("San Francisco, CA | New York City, NY", "") == (
         "US", "US-CA", "US-CA/San Francisco", "US-NY", "US-NY/New York",
@@ -77,6 +109,13 @@ def test_city_names_know_their_american_namesakes():
         ("London; New York", "", "Analyst", "", scope.NO_BOARD, "us", "location"),
         ("London, Montreal, Hong Kong, New York, Singapore", "", "Trader", "", scope.NO_BOARD, "us", "location"),
         ("Austin TX, Chicago IL, London UK", "", "Trader", "", scope.NO_BOARD, "us", "location"),
+        ("London, New York +1", "", "Trader", "", scope.NO_BOARD, "us", "location"),
+        ("New York, Singapore", "", "Trader", "", scope.NO_BOARD, "us", "location"),
+        ("SF, SEA, NYC, Chicago, Toronto", "", "Trader", "", scope.NO_BOARD, "us", "location"),
+        # ...but the bare name of a small town here isn't, among cities abroad
+        ("Derby; London; Warwick", "", "Engineer", "", scope.NO_BOARD, "abroad", "location"),
+        ("Warwick", "", "Engineer", "", scope.NO_BOARD, "us", "location"),
+        ("Warwick", "", "Engineer", "Pay is £30,000.", scope.Board(28, 69), "abroad", "text"),
         ("REMOTE (US/Canada)", "", "Engineer", "", scope.NO_BOARD, "us", "location"),
         ("Shanghai", "", "Analyst", "401(k) and equal opportunity", US_BOARD, "abroad", "location"),
         ("東京都中央区", "", "ソフトウェアエンジニア", "", scope.NO_BOARD, "abroad", "script"),
@@ -92,6 +131,8 @@ def test_city_names_know_their_american_namesakes():
         # any other job must show it's in the U.S.
         ("Moses Cone Hospital", "", "Nurse", "We offer a 401(k). E-Verify.", scope.NO_BOARD, "us", "text"),
         ("Moses Cone Hospital", "", "Nurse", "", US_BOARD, "us", "employer"),
+        ("Rue Gambetta, Saint-Tropez (50123)", "", "Seller", "Veteran status.", scope.Board(251, 115), "unknown", ""),
+        ("Phillipsburg Warehouse", "", "Packer", "Veteran status.", scope.Board(251, 9), "us", "text"),
         ("Rouyn-Noranda", "", "Agent", "", ABROAD_BOARD, "abroad", "employer"),
         ("Drawbridge Campus", "", "Nurse", "", scope.NO_BOARD, "unknown", ""),
         ("", "", "Network Engineer", "", scope.NO_BOARD, "unknown", ""),

@@ -90,7 +90,7 @@ def known(conn: Connection, source: dict, listings: list[Listing], now: datetime
     that must be judged again: the listing or the rules changed, or a board now lists what only a list had."""
     rows = conn.execute(
         """
-        SELECT p.key, p.source_id, p.digest, p.rules, p.first_seen_at, p.seen_at, s.kind
+        SELECT p.key, p.source_id, p.digest, p.rules, p.why, p.first_seen_at, p.seen_at, s.kind
         FROM passed_over p JOIN sources s ON s.id = p.source_id WHERE p.key = ANY(%s)
         """,
         ([x.key for x in listings],),
@@ -103,8 +103,10 @@ def known(conn: Connection, source: dict, listings: list[Listing], now: datetime
             continue
         if r["source_id"] == source["id"]:
             fresh = digest(x)
-            changed = r["digest"] not in ("", fresh)
-            if not r["digest"]:
+            # No digest: a saved job was dropped before its board was read with today's rules. Its level was known, but
+            # its place is judged once more, with all the listing now says.
+            changed = r["digest"] != fresh and (r["digest"] != "" or r["why"] != "level")
+            if not r["digest"] and not changed:
                 first_digests.append((fresh, x.key))
         else:  # another source's word counts only when it's the employer's own board against a list
             changed = source["kind"] == "board" and r["kind"] != "board"
