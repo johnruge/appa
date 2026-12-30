@@ -69,8 +69,12 @@ a match under a second.
 
 ## What happens to a résumé
 
-The file is read in the browser (`web/src/resume.ts`). The name, contact details, schools, places and dates are taken out
-there, and the person sees the text that will be sent. On all 48 invented résumés no name or contact line was left, and
-taking them out didn't change the score. The server uses the text to make the list and doesn't store or log it; what it
-worked out stays in memory for 5 minutes, for the next page. The cleaning is by rule, so it can miss something in an
-unusual layout; that is why the text is shown.
+The file is read in the browser (`web/src/resume.ts`). What looks like the name, contact details, schools, places and
+dates is taken out there, once, when a file is read or a text is pasted. The box then shows exactly what will be sent. The
+name is found from the person's own email address or profile link ("mlopez"), or else from the first line. On all 48
+invented résumés no name or contact line was left, and taking them out didn't change the score. The cleaning is by rule,
+so it can miss something in an unusual layout; that is why the text is shown and the page asks the person to check it.
+
+The server uses the text to make the list and never writes it to the database, a file or a log. For the next page of the
+list it keeps what it worked out in memory, under a hash, for at most 5 minutes: the text's separate words and how often
+each is used, the model's numbers, and the list of jobs.

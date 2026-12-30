@@ -12,64 +12,198 @@ export type Mine = { resume: string; want: string };
 /** A problem with a file, in words for the person. */
 export class FileProblem extends Error {}
 
-const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|spring|summer|fall|winter|present|current|expected)";
-const DATE = new RegExp(`\\b${MONTH}\\.?\\s*(?:\\d{1,2},?\\s*)?(?=\\d{4}|\\s*[-–—]|\\s*$|\\))|\\b(?:19|20)\\d\\d\\b|\\b\\d+(?:[.,]\\d+)?[%+x]?(?![\\w#+])`, "gi");
-const PHONE = /(?:\+?\d{1,2}[\s.-]?)?\(?\b\d{3}\)?[\s.-]{1,2}\d{3}[\s.-]\d{4}\b/;
-const CONTACT = new RegExp(`\\S+@\\S+|https?://\\S+|\\bwww\\.\\S+|\\S*\\b(?:linkedin|github|gitlab)\\.(?:com|io)\\S*|\\blinkedin\\b|${PHONE.source}`, "i");
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+const DATE = new RegExp([
+  `\\b(?:to\\s+)?(?:expected\\s+)?(?:${MONTH}|spring|summer|fall|autumn|winter)\\b\\.?,?\\s*(?:\\d{1,2}(?:st|nd|rd|th)?,?\\s*)?(?:(?:19|20)\\d\\d\\b|['’]\\d\\d\\b)`, // June 3, 2025
+  `\\b${MONTH}\\b\\.?(?=\\s*(?:[-–—]|to\\b)\\s*(?:${MONTH}|present|current|now|\\d)\\b)`, // June - August 2025
+  "(?:(?<=[-–—]\\s*)|\\bto\\s+)(?:present|current|now)\\b",
+  `\\b\\d{1,2}/(?:\\d{1,2}/)?(?:\\d{4}|\\d\\d)\\b`,
+  "\\b(?:19|20)\\d\\d\\b(?:[-–—]\\d\\d\\b|[-–—](?!\\d))?(?!,\\d{3})", // 2025, 2025-26
+].join("|"), "gi");
+
+const SITE = "(?:com|io|dev|me|net|org|app|ai|co|edu|tech|design|xyz|site|page|link)";
+const PHONE = "(?:\\+?\\b\\d{1,2}[\\s.-]{0,2})?(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]{0,3}\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}-\\d{4}\\b|\\+\\d[\\d\\s().-]{7,17}\\d";
+const PIECES = [ // what a contact detail looks like
+  "\\S+@\\S+", "https?://\\S+", "\\bwww\\.\\S+", PHONE,
+  "\\S*\\b(?:linkedin|github|gitlab|bitbucket|behance|dribbble|kaggle|leetcode|twitter|instagram|facebook)\\.(?:com|io|net|org)\\S*",
+  `\\b[\\w-]+(?:\\.[\\w-]+)*\\.${SITE}/\\S*`,
+  "(?<![\\w.])@[a-z]\\w{2,}(?![\\w/])", // @mlopez
+  "\\b(?:blog|site|web|url)\\s*:\\s*\\S+\\.\\S+",
+  "\\b(?:linkedin|github|gitlab|twitter|portfolio|website|skype|discord|telegram)\\s*:\\s*(?:\\S*[\\d_./-]\\S*|\\S+(?=\\s*(?:$|[|·•])))", // GitHub: mlopez
+].join("|");
+const CONTACT = new RegExp(PIECES, "i");
+const CONTACTS = new RegExp(PIECES, "gi");
+const LABEL = /\b(?:e-?mail|phone|telephone|tel|mobile|cell|address|linkedin|github|gitlab|portfolio|website|twitter)\b\s*:?/gi;
+const DOMAIN = new RegExp(`(?<=^|[|·•,\\s])[\\w-]+\\.${SITE}(?=\\s*(?:$|[|·•,]))`, "gi");
+
+const PRONOUNS = /\(?\b(?:she|he|they|ze)\s*\/\s*(?:her|hers|him|his|them|theirs|they|she|he|zir)\b(?:\s*\/\s*[a-z]+)?\)?/gi;
+const BORN = /\b(?:date of birth|dob|born on|birth ?date)\b.*/i;
 const STREET = /\b\d+\s+(?:[NSEW]\.?\s+)?(?:[A-Z0-9][\w.]*\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Pkwy|Terrace)\b\.?(?:,?\s*(?:Apt|Unit|Suite|#)\.?\s*\w+)?/g;
-const PLACE = /\b[A-Z][A-Za-z.]+(?: [A-Z][a-z]+)*, (?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b/g;
-const SCHOOL = /[^,;|·•\n]*\b(?:University|College|High School|Academy|Institute of)\b[^,;|·•\n]*/g;
-const ROLE = /\b(?:engineer|developer|analyst|nurse|manager|intern|designer|teacher|technician|student|assistant|specialist|accountant|scientist|consultant|associate|coordinator|representative|administrator|writer|resume|résumé|curriculum|vitae|summary|objective|experience|education|skills|projects)\b/i;
 
-const HEADING = /^\W*(?:my\s+)?(?:resume|résumé|cv|curriculum vitae)\W*$/i;
+const STATE = "(?:A[KLRZ]|C[AOT]|D[CE]|D\\.C\\.|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)";
+const TOWN = "(?:(?:Mc|Mac|De|La|Le|Du)[A-Z])?[A-Z]?[a-z.'’]+"; // (a word like QuickBooks isn't a town)
+// "Dayton, OH", but not the OR of "Triage, OR, ER": a state with another item after it is part of a list
+const PLACE = new RegExp(`\\b(?=[A-Z])${TOWN}(?:[ -](?=[A-Z])${TOWN}){0,3}, ${STATE}(?![\\w.])(?!\\s*,\\s*(?!US|U\\.S|United|remote|hybrid|on-?site)[A-Za-z])(?:,? \\d{5}(?:-\\d{4})?\\b)?(?:\\s*,?\\s*(?:USA?\\b|U\\.S\\.(?:A\\.)?|United States))?`, "g");
 
-/** The name a résumé starts with, or "" when its first line isn't one ("Maria Lopez, RN" is; "Data analyst" isn't). */
-export function nameIn(line: string): string {
-  const name = (line.split(/\s*[,|·•–—]\s*|\s{2,}|\s-\s/)[0] ?? "").trim();
-  const words = name.split(/\s+/);
-  const ok = words.length >= 2 && words.length <= 5 && words.every((w) => /^["“'(]?\p{Lu}[\p{L}.'’-]*["”')]?$/u.test(w));
-  return ok && !ROLE.test(name) ? name : "";
+const TOWN_THERE = new RegExp(`\\b[A-Z][A-Za-z.'’]+(?:[ -][A-Z][A-Za-z.'’]+){0,3},? ${STATE}(?![\\w.])(?:,? \\d{5}(?:-\\d{4})?\\b)?`, "g"); // beside contact details: AUSTIN TX
+
+const ROLES = "engineer|engineering|developer|analyst|nurse|manager|intern|internship|extern|designer|teacher|technician|technologist|student|assistant|specialist|accountant|scientist|consultant|associate|coordinator|representative|administrator|writer|operator|clerk|supervisor|director|officer|editor|tutor|mechanic|electrician|cashier|server|researcher|fellow|resume|résumé|curriculum|vitae|summary|objective|experience|education|skills|projects|profile|contact|about|references|languages|certifications|certified|registered|professional|technical";
+const ROLE = new RegExp(`(?<![\\p{L}])(?:${ROLES})(?![\\p{L}])`, "iu");
+const STUDY = "science|sciences|arts|nursing|business|administration|studies|economics|mathematics|psychology|biology|chemistry|physics|finance|accounting|marketing|bachelor|bachelors|master|masters|degree|minor|major|bs|ba|ms|ma|mba|phd";
+// A school's own words are capitalised ("Tallis State University"), and a job or degree beside them is not part of it.
+const OWN = `(?!(?:${`${ROLES}|${STUDY}`.split("|").filter((w) => !/^(?:technical|professional|registered|certified)$/.test(w)).flatMap((w) => [w[0]!.toUpperCase() + w.slice(1), w.toUpperCase()]).join("|")})\\b)`;
+const SCHOOL = new RegExp([
+  `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){0,4}\\b(?:University|College|Institute|Academy|UNIVERSITY|COLLEGE|INSTITUTE|ACADEMY) (?:of|OF) (?:the |THE )?[A-Z][\\w.'’]*(?:(?:,? (?:at|AT)|[ -]|-)+(?=[A-Z])${OWN}[A-Z][\\w.'’]*){0,4}`,
+  `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){2,5}College\\b`, // but not "Taught College Algebra"
+  `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){1,5}(?:University|College(?! [A-Z][a-z])|High School|Academy|Polytechnic Institute|UNIVERSITY|COLLEGE|HIGH SCHOOL|ACADEMY)\\b(?:(?:,? at|,) (?:Austin|Dallas|Boulder|Denver|Chapel Hill|Ann Arbor|Urbana|Buffalo|Albany))?`,
+  "\\bUC (?:Berkeley|Davis|Irvine|Merced|Riverside|San Diego|Santa Barbara|Santa Cruz)\\b",
+  "\\b(?:Penn|Ohio|Michigan|Iowa|Kansas|Oklahoma|Oregon|Arizona|Florida|San Diego|San Jose|Fresno|Boise|Cal) State\\b(?! [A-Z])",
+  "\\b(?:Georgia|Virginia|Texas|Michigan|Louisiana) Tech\\b(?! [A-Z])",
+  "\\bCal Poly(?: Pomona| SLO)?\\b", "\\bUT (?:Austin|Dallas|Arlington|San Antonio)\\b", "\\bUMass(?: [A-Z][a-z]+)?\\b", "\\bUW[- ]Madison\\b",
+  "\\b(?:MIT|UCLA|UCSD|UCSB|NYU|UIUC|UPenn|UChicago|UConn|Caltech|SUNY|CUNY)\\b(?![- ][Ll]icen)(?: (?:Buffalo|Albany|Binghamton|Stony Brook|Brooklyn|Hunter)\\b)?",
+  "\\b(?:Stanford|Harvard|Yale|Princeton|Cornell|Dartmouth|Rutgers|Purdue|Duke|Vanderbilt|Johns Hopkins|Carnegie Mellon|Notre Dame)\\b(?! [A-Z])",
+].join("|"), "g");
+
+const HEADING = /^\W*(?:my\s+)?(?:resume|résumé|cv|curriculum vitae|contact(?: me| info(?:rmation)?| details)?|personal (?:details|information))\W*$/i;
+const PARTICLE = /^(?:de|la|las|los|del|della|di|da|das|do|dos|du|le|van|von|der|den|ter|bin|binti|ibn|al|el|y|e)$/i;
+const NAME_WORD = /^["“'(]?(?:(?:al|el|d|o)[-'’])?[\p{Lu}\p{Lo}][\p{L}\p{M}.'’-]*["”')]?$/u;
+// Words that are names and also work or tools: by themselves they stay.
+const WORD_TOO = /^(?:cook|baker|carpenter|mason|porter|driver|painter|butcher|barber|farmer|ruby|swift|grant|page|art|bill|may|will)$/i;
+const TOPIC = /(?:ing|tion|ology|ics|istry|ment)$|^(?:data|web|cloud|software|machine|line|team|store|sales|customer|quality|product|project|computer|cook|baker|driver|porter)$/i;
+const TOP = 8; // lines that may hold the name and contact details
+
+/** The words of a line up to the first separator: "Maria Lopez | Boston" and "Maria Lopez (she/her)" give the name. */
+const firstPart = (line: string) => (line.split(/\s*[,|·•–—(]\s*|\s{2,}|\s-\s/)[0] ?? "").trim().split(/\s+/).filter(Boolean);
+
+/** The name a résumé starts with, or "" when the line isn't one ("Maria Lopez, RN" is; "Data analyst" isn't). `sure`:
+there are contact details near, so a name is expected. */
+export function nameIn(line: string, sure = false): string {
+  const turned = sure && /^(\p{Lu}[\p{L}'’-]+), (\p{Lu}[\p{L}'’-]*\p{Ll}[\p{L}'’-]*(?: \p{Lu}\.?)?)$/u.exec(line); // Lopez, Maria
+  if (turned && !ROLE.test(line)) return turned[0];
+  let words = firstPart(line);
+  if (words.length === 1 && /^\p{Lo}{2,5}$/u.test(words[0]!)) return words[0]!; // 李伟
+  const job = words.findIndex((w) => ROLE.test(w));
+  if (job >= 0) { // Maria Lopez Software Engineer
+    if (!sure || job < 2) return "";
+    const middle = PARTICLE.test(words[1]!) || /^\p{Lu}\.?$/u.test(words[1]!);
+    words = words.slice(0, Math.min(job, middle ? 3 : 2));
+  }
+  const ok = words.length >= 2 && words.length <= 6 && words.every((w) => NAME_WORD.test(w) || PARTICLE.test(w)) &&
+    words.some((w) => NAME_WORD.test(w) && !PARTICLE.test(w)) && !PARTICLE.test(words.at(-1)!);
+  return ok && (sure || !words.some((w) => TOPIC.test(w))) ? words.join(" ") : "";
 }
+
+/** Letters alone, without accents: "José O'Neil" is "joseoneil". */
+const plain = (s: string) => s.normalize("NFD").replace(/[^\p{L}]/gu, "").toLowerCase();
+
+/** What stands before the @ of the email addresses, and at the end of the profile links near the top. */
+function handlesIn(lines: string[]): string[] {
+  const all = lines.join("\n");
+  const found = [...all.matchAll(/([\w.+-]{2,40})@([\w-]+)\./g)].slice(0, 5).flatMap((m) => [m[1]!, m[2]!]);
+  for (const m of all.matchAll(/linkedin\.com\/in\/([\w%-]+)/gi)) found.push(m[1]!);
+  for (const m of lines.slice(0, TOP).join("\n").matchAll(/(?:github|gitlab)\.(?:com|io)\/([\w-]+)|\b([\w-]+)\.(?:github\.io|dev|me|com)\b/gi)) found.push(m[1] ?? m[2]!);
+  return [...new Set(found.map(plain))].filter((h) => h.length >= 4 && !/^(?:info|contact|hello|jobs?|admin|e?mail|resume|gmail|yahoo|outlook|hotmail|icloud|linkedin|github|gitlab|example)$/.test(h));
+}
+
+/** Which of these words a handle is put together from: "mlopez", "maria.lopez2" and "lopezm" are from Maria and Lopez. */
+function madeFrom(handle: string, words: string[]): number[] {
+  const rest = (left: string, free: number[], used: number[]): number[] | null => {
+    if (!left || (left.length <= 4 && used.length >= 2 && handle.length - left.length >= 5)) return used; // mlopezrn
+    for (const i of free) {
+      let same = 0;
+      while (same < words[i]!.length && words[i]![same] === left[same]) same++;
+      for (const n of new Set([same, same - 1, 1])) {
+        const got = n > 0 && n <= same ? rest(left.slice(n), free.filter((j) => j !== i), [...used, i]) : null;
+        if (got) return got;
+      }
+    }
+    return null;
+  };
+  const used = rest(handle, words.map((_, i) => i), []) ?? [];
+  return used.length > 1 || (used.length === 1 && words[used[0]!] === handle) ? used : [];
+}
+
+/** The person's name as their own email address or profile link gives it away, wherever it stands in the text. */
+function namesFrom(handles: string[], lines: string[]): string[] {
+  const found = new Set<string>();
+  for (const [n, line] of lines.slice(0, 400).entries()) {
+    let words = firstPart(line);
+    if (words.length === 1 && firstPart(lines[n + 1] ?? "").length === 1) words = [words[0]!, ...firstPart(lines[n + 1]!)]; // MARIA over LOPEZ
+    const job = words.findIndex((w) => ROLE.test(w));
+    if (CONTACT.test(words.join(" ")) || job === 0) continue;
+    words = words.slice(0, job > 0 ? job : 6);
+    if (words.length > 5 || (words.length === 1 && n >= TOP)) continue;
+    for (const handle of handles) {
+      const used = madeFrom(handle, words.map(plain));
+      if (!used.length) continue;
+      const last = used.length === 1 && words.length <= 3 ? words.length - 1 : Math.max(...used, 0);
+      found.add(words.slice(0, last + 1).join(" "));
+    }
+  }
+  return [...found];
+}
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A part of a name as it may be written elsewhere: LOPEZ, Lopez. */
 const cased = (part: string) =>
   [part, part.toUpperCase(), part.toLowerCase().replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toUpperCase())];
 
-/** A résumé without who the person is: no name, contact lines, addresses, schools, places or dates. What is left is
-what they can do, line by line. */
+/** A résumé without what looks like who the person is: name, contact details, addresses, schools, places and dates.
+What is left is what they can do, line by line. It goes by rules, so it can miss something: the person sees the result. */
 export function clean(text: string): string {
-  const lines = text.normalize("NFKC").replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim());
-  const top = lines.filter(Boolean).slice(0, 6);
-  const first = top.find((l) => !HEADING.test(l)) ?? "";
-  const name = nameIn(first);
-  // With contact details right under it, it is surely a name, so each part of it goes wherever it stands by itself.
-  const parts = name && top.some((l) => CONTACT.test(l)) ? name.match(/[\p{L}'’-]{3,}/gu) ?? [] : [];
-  const called = parts.length ? new RegExp(`(?<![\\p{L}])(?:${parts.flatMap(cased).join("|")})(?![\\p{L}])`, "gu") : null;
+  const lines = text.replace(/\S{200,}/g, " ").slice(0, 60_000) // a picture in the text would take minutes
+    .normalize("NFKC").replace(/\r\n?/g, "\n").split("\n").map((l) => l.trim());
+  const said = lines.filter(Boolean);
+  const top = said.slice(0, TOP);
+  const sure = top.some((l) => CONTACT.test(l));
+  let names = namesFrom(handlesIn(said), said);
+  if (!names.length) names = [nameIn(top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "", sure)].filter(Boolean);
+  const whole = names.length ? new RegExp(`(?<!\\p{L})(?:${names.map((n) => n.split(" ").map(escaped).join("\\s+")).join("|")})(?!\\p{L})`, "giu") : null;
+  // With contact details near it is surely a name, so each part of it goes wherever it stands by itself.
+  const parts = names.length && (sure || CONTACT.test(text.slice(0, 60_000)))
+    ? [...new Set(names.flatMap((n) => n.match(/[\p{L}\p{M}'’-]{2,}/gu) ?? []).flatMap((p) => [p, ...p.split(/[-'’]/)]))]
+      .filter((p) => p.length >= 2 && !PARTICLE.test(p) && !WORD_TOO.test(p))
+    : [];
+  const called = parts.length ? new RegExp(`(?<![\\p{L}])(?:${parts.flatMap(cased).map(escaped).join("|")})(?![\\p{L}])`, "gu") : null;
   // Up there a part of it is also in the odd piece of a link that ran on to the next line.
-  const handle = parts.length ? new RegExp(`\\S*(?:${parts.join("|")})\\S*`, "giu") : null;
+  const long = parts.filter((p) => p.length >= 3);
+  const handle = long.length ? new RegExp(`\\S*(?:${long.map(escaped).join("|")})\\S*`, "giu") : null;
   const out: string[] = [];
-  for (const [i, line] of lines.entries()) {
-    let l = name ? line.split(name).join(" ") : line;
-    if (i === lines.indexOf(first) && name && l.trim().length < 24) continue; // the name, and letters after it
+  for (const line of lines) {
+    let l = line.replace(PRONOUNS, " ").replace(BORN, " ");
+    const high = top.includes(line);
+    const reach = CONTACT.test(l);
+    if (reach) l = l.replace(CONTACTS, " ");
+    if (whole) l = l.replace(whole, " ");
     if (called) l = l.replace(called, " ");
-    if (handle && top.includes(line)) l = l.replace(handle, " ");
-    if (CONTACT.test(l)) {
-      if (l.length <= 160) continue;
-      l = l.replace(new RegExp(CONTACT.source, "gi"), " "); // a file whose lines all ran together
-    }
-    l = l.replace(STREET, " ").replace(PLACE, " ").replace(SCHOOL, " ").replace(DATE, " ");
+    if (handle && high) l = l.replace(handle, (w) => (/[\d_@/.-][\p{L}\d]/u.test(w) ? " " : w));
+    if (high && (reach || !/\p{L}/u.test(l.replace(LABEL, "")) || !/\s/.test(l))) l = l.replace(LABEL, " ").replace(DOMAIN, " ");
+    if (high && (reach || l.replace(TOWN_THERE, "").trim() === "")) l = l.replace(TOWN_THERE, withoutPlace);
+    l = l.replace(STREET, " ").replace(DATE, " ").replace(/\s+/g, " ").replace(PLACE, withoutPlace).replace(SCHOOL, " ");
     l = l.replace(/^[^\p{L}\p{N}.]+/u, "").replace(/\s*[|·•▪]\s*/g, ", ").replace(/(?:\s*[,–—-]\s*){2,}/g, ", ");
-    l = l.replace(/\(\s*[,–—-]*\s*\)/g, " ").replace(/\s+([,;:.)](?:\s|$))/g, "$1").replace(/,(?:\s*,)+/g, ",");
+    l = l.replace(/\(\s*[,–—/-]*\s*\)/g, " ").replace(/\s+([,;:.)](?:\s|$))/g, "$1").replace(/,(?:\s*,)+/g, ",").replace(/,\s*([.:;])(?=\s|$)/g, "$1");
     l = l.replace(/\s+/g, " ").replace(/^[\s,–—-]+|[\s,–—-]+$/g, "");
-    if (l || out.at(-1)) out.push(l);
+    // What is left beside contact details is a skill or a job, or letters like RN; otherwise it is where they live.
+    if (high && reach && l.split(" ").length <= 3 && !ROLE.test(l) && !/^(?:[A-Z][A-Z.]{1,5}(?:, |$))+/.test(l)) l = "";
+    if (l || (!line && out.at(-1))) out.push(l);
   }
   return out.join("\n").trim();
 }
 
+/** "Nurse Extern Dayton, OH" without the town; a title before a state-like word ("Medical Assistant, MA") stays. */
+function withoutPlace(found: string): string {
+  const words = found.split(" ");
+  const job = Math.max(...words.map((w, i) => (ROLE.test(w) ? i : -1)));
+  if (job < 0) return " ";
+  return words[job]!.endsWith(",") ? found : `${words.slice(0, job + 1).join(" ")} `;
+}
+
 /** The two texts as they are sent, cut to what the server takes. */
 export function fitted({ resume, want }: Mine): Mine {
-  const mine = { resume: resume.trim().slice(0, MAX_RESUME), want: want.trim().slice(0, MAX_WANT) };
-  while (new TextEncoder().encode(JSON.stringify(mine)).length > MAX_BYTES) mine.resume = mine.resume.slice(0, -500);
+  const cut = (text: string, most: number) => text.slice(0, most).replace(/[\uD800-\uDBFF]$/, ""); // not half an emoji
+  const mine = { resume: cut(resume.trim(), MAX_RESUME), want: cut(want.trim(), MAX_WANT) };
+  while (new TextEncoder().encode(JSON.stringify(mine)).length > MAX_BYTES) mine.resume = cut(mine.resume, mine.resume.length - 500);
   return mine;
 }
 
@@ -94,14 +228,29 @@ export async function readFile(file: Blob): Promise<string> {
 
 const MAX_UNPACKED = 20 * 1024 * 1024; // a small file can unpack to a huge one
 
+/** The document without these elements. (A tag that closes itself, as for a deleted paragraph mark, holds nothing.) */
+function without(xml: string, name: string): string {
+  let out = "";
+  let at = 0;
+  for (const tag of xml.matchAll(new RegExp(`<${name}(?:\\s[^<>]*)?>`, "g"))) {
+    if (tag.index < at || tag[0].endsWith("/>")) continue;
+    const end = xml.indexOf(`</${name}>`, tag.index);
+    if (end < 0) break;
+    out += xml.slice(at, tag.index);
+    at = end + name.length + 3;
+  }
+  return out + xml.slice(at);
+}
+
 /** The text of a .docx: a zip file with the document as XML inside. */
 export async function docxText(data: Uint8Array): Promise<string> {
   const xml = new TextDecoder().decode(await unzipped(data, "word/document.xml"));
-  const said = xml
-    .replace(/<w:del\b[^>]*>.*?<\/w:del>/gs, "") // struck out in tracked changes
-    .replace(/<\/w:p>|<w:(?:br|cr)\b[^>]*>/g, "\n")
-    .replace(/<w:tab\b[^>]*>|<\/w:tc>/g, " ")
-    .replace(/<[^>]*>/g, "");
+  // What was struck out in tracked changes, and the second copy of a text box for old programs.
+  const said = without(without(xml, "w:del"), "mc:Fallback")
+    .replace(/<(wp:posOffset|wp:align|wp14:pct\w+|w:instrText)\b[^<>]*>[^<]*<\/\1>/g, "") // where a shape stands, field codes
+    .replace(/<\/w:p>|<w:(?:br|cr)\b[^<>]*>/g, "\n")
+    .replace(/<w:tab\b[^<>]*>|<\/w:tc>/g, " ")
+    .replace(/<[^<>]*>/g, "");
   return said.replace(/&(?:#x([0-9a-f]+)|#(\d+)|(\w+));/gi, (all, hex, dec, name) => {
     const code = hex ? parseInt(hex, 16) : dec ? Number(dec) : 0;
     if (code) return code <= 0x10ffff ? String.fromCodePoint(code) : "";

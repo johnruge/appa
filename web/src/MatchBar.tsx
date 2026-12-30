@@ -1,5 +1,5 @@
 // Matching jobs to a résumé: the line under the search that offers it, or says it is on, and the panel to add one.
-import { type ChangeEvent, type FormEvent, useId, useRef, useState } from "react";
+import { type ChangeEvent, type ClipboardEvent, type FormEvent, useId, useRef, useState } from "react";
 import { Sheet } from "./FilterBar.tsx";
 import { clean, FileProblem, MAX_RESUME, MAX_WANT, type Mine, readFile } from "./resume.ts";
 
@@ -45,7 +45,10 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
   );
 }
 
-/** The panel: what kind of job, the résumé as a file or as text, and what becomes of it. */
+const TAKEN_OUT = "We took out what looks like your name, contact details, schools, places and dates. Check the text below and delete anything left.";
+
+/** The panel: what kind of job, the résumé as a file or as text, and what becomes of it. What the box shows is what is
+sent: the text is cleaned when it comes in, never after. */
 function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine | null) => void; onClose: () => void }) {
   const [want, setWant] = useState(mine?.want ?? "");
   const [resume, setResume] = useState(mine?.resume ?? "");
@@ -64,11 +67,21 @@ function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine |
     setSaid({ text: "Reading the file…" });
     try {
       setResume(clean(await readFile(chosen)).slice(0, MAX_RESUME));
-      setSaid({ text: "Read. Your name, contact details, schools and dates are taken out. Change anything you like below." });
+      setSaid({ text: TAKEN_OUT });
     } catch (problem) {
       setSaid({ text: problem instanceof FileProblem ? problem.message : "That file couldn't be read.", bad: true });
     }
     setReading(false);
+  }
+
+  /** Clean a pasted résumé before it lands in the box. A few words are put in as they are. */
+  function paste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const text = e.clipboardData.getData("text/plain");
+    if (text.length < 200 && !/\n.*\S/.test(text.trim())) return;
+    e.preventDefault();
+    const { selectionStart, selectionEnd } = e.currentTarget;
+    setResume((resume.slice(0, selectionStart) + clean(text) + resume.slice(selectionEnd)).slice(0, MAX_RESUME));
+    setSaid({ text: TAKEN_OUT });
   }
 
   return (
@@ -80,7 +93,7 @@ function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine |
     )}>
       <form id={id} className="mine" onSubmit={(e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        keep({ want, resume: resume === mine?.resume ? resume : clean(resume) });
+        keep({ want, resume });
         e.currentTarget.closest("dialog")?.close(); // the browser gives the focus back to the button that opened it
       }}>
         <label htmlFor={`${id}-want`}>What kind of job do you want?</label>
@@ -96,10 +109,10 @@ function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine |
         </div>
         <p role="status" className={said?.bad ? "small problem" : "small"}>{said?.text}</p>
         <textarea id={`${id}-resume`} value={resume} rows={12} spellCheck={false} placeholder="Paste your résumé here"
-          onChange={(e) => setResume(e.target.value)} />
+          onPaste={paste} onChange={(e) => setResume(e.target.value)} />
         <p className="small">
-          The file is read on your device and never sent. The text above, without your name and contact details, is sent to
-          put the jobs in order; our server doesn't store it. It stays in this browser until you remove it.
+          The file is read on your device and never sent. The text above is sent to put the jobs in order, just as you see
+          it; our server doesn't store it. It stays in this browser until you remove it.
         </p>
       </form>
     </Sheet>

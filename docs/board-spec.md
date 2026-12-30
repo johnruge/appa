@@ -138,9 +138,10 @@ poller saves them in `job_points`, and `appa_web` reads only those. A posting wi
 `POST /api/match` puts the public jobs that fit someone first, under the board's filters. Why it works this way, and
 how well: [matching.md](matching.md).
 
-- The page reads the file in the browser and takes out the name, contact details, schools, places and dates. Only the
-  text left is sent. The server never writes it to the database, a file or a log; for 5 minutes it keeps, in memory and
-  under a hash, what it worked out from it, for the next page of the list.
+- The page reads the file in the browser, takes out what looks like the name, contact details, schools, places and dates,
+  and shows what is left. Exactly that is sent. The server never writes it to the database, a file or a log. For at most
+  5 minutes it keeps, in memory and under a hash, what it worked out from it for the next page of the list: the separate
+  words, the model's numbers and the job list.
 - Each posting is read once, when its text arrives: its words are counted and the model turns it into 256 numbers, both
   kept in `job_match`. A changed posting is read again, copies of a posting are read once, and the row goes when its job
   closes. Nothing is computed again because the board changed.

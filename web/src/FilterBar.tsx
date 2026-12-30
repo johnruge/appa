@@ -210,6 +210,7 @@ export function Sheet({ title, full, onClose, foot, children }: {
   title: string; full: boolean; onClose: () => void; foot: (done: () => void) => ReactNode; children: ReactNode;
 }) {
   const box = useRef<HTMLDialogElement>(null);
+  const pressed = useRef(false);
   const done = () => {
     settle();
     box.current?.close(); // the browser gives the focus back to the button that opened it
@@ -219,7 +220,9 @@ export function Sheet({ title, full, onClose, foot, children }: {
   }, []);
   return (
     <dialog ref={box} className={full ? "sheet" : "sheet low"} aria-label={title} onClose={onClose}
-      onClick={(e) => { if (e.target === e.currentTarget) done(); /* the dimmed page around it */ }}>
+      // A click on the dimmed page around it closes it; selecting text and letting go out there doesn't.
+      onPointerDown={(e) => { pressed.current = e.target === e.currentTarget; }}
+      onClick={(e) => { if (pressed.current && e.target === e.currentTarget) done(); }}>
       <div className="inside">
         <header><h2>{title}</h2><button type="button" className="boxed shut" aria-label="Close" onClick={done}><Icon name="cross" /></button></header>
         <div className="body">{children}</div>

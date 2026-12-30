@@ -19,7 +19,7 @@ export function parsed(text: string | null): Mine | null {
 }
 
 /** What is stored now. */
-function current(): Mine | null {
+export function current(): Mine | null {
   if (now === undefined) {
     try {
       now = parsed(localStorage.getItem(KEY));
@@ -40,19 +40,19 @@ export function keepMine(mine: Mine | null) {
   for (const tell of listeners) tell();
 }
 
-/** Listen for changes, also from another tab. */
+/** A change made in another tab. This listens for as long as the page is open, also while no list is on screen, so that
+a résumé removed there is never used here again. */
+function other(e: { key: string | null }) {
+  if (e.key !== KEY && e.key !== null) return;
+  now = undefined;
+  for (const tell of listeners) tell();
+}
+if (typeof window !== "undefined") window.addEventListener("storage", other);
+
+/** Listen for changes. */
 function subscribe(changed: () => void) {
-  const other = (e: StorageEvent) => {
-    if (e.key !== KEY && e.key !== null) return;
-    now = undefined;
-    changed();
-  };
   listeners.add(changed);
-  window.addEventListener("storage", other);
-  return () => {
-    listeners.delete(changed);
-    window.removeEventListener("storage", other);
-  };
+  return () => void listeners.delete(changed);
 }
 
 /** The person's résumé and wishes, or null. */

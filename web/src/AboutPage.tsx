@@ -69,10 +69,11 @@ export function AboutPage() {
       <details className="fold">
         <summary>How résumé matching works</summary>
         <p>
-          Your file is read in your browser and never sent. What is sent is its text, after your name, contact
-          details, schools and dates are taken out, plus what you say you want. Our server compares it with every
-          open job in two ways: by the words both have, and by meaning, with a small language model that runs on our
-          own server. No outside AI service is used, and we don't store it. It stays in your browser until you remove it.
+          Your file is read in your browser and never sent. The page takes out what looks like your name, contact
+          details, schools, places and dates, and shows you what is left. That text is sent, plus what you say you want.
+          Our server compares it with every open job in two ways: by the words both have, and by meaning, with a small
+          language model that runs on our own server. No outside AI service is used. We don't store your text; what we
+          worked out from it is gone within 5 minutes. It stays in your browser until you remove it.
         </p>
         <p>
           The order is a suggestion. Each match shows the words it shares with your résumé, so you can judge it yourself.

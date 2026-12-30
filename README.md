@@ -18,9 +18,9 @@ rules, never from AI: a tag is set only when the posting says it plainly, and ea
 sentence it was read from.
 
 **Résumé matching** puts the jobs that fit someone first. The file is read in their browser; its text,
-without the name, contact details, schools and dates, is compared with every open job by its words and by
-a small language model that runs on the same server (23 MB, one CPU core, no outside API). Nothing is
-stored. How it was chosen and tested: [docs/matching.md](docs/matching.md).
+without what looks like the name, contact details, schools and dates, is compared with every open job by
+its words and by a small language model that runs on the same server (23 MB, one CPU core, no outside
+API). The server doesn't store it. How it was chosen and tested: [docs/matching.md](docs/matching.md).
 
 What each tag means, and how the parts fit: [docs/board-spec.md](docs/board-spec.md). Every source and
 whether its jobs may be shown: [docs/JOB-SOURCES.md](docs/JOB-SOURCES.md).

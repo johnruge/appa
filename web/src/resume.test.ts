@@ -46,11 +46,74 @@ describe("clean", () => {
   });
 
   it("tidies what is left where a date or number went", () => {
-    expect(clean("Ana Quill\nB.S. Nursing, May 2026, GPA 3.8, honors\nTutor (Sep 2024 - Present)\nUsed .NET, C++")).toBe("B.S. Nursing, GPA, honors\nTutor\nUsed .NET, C++");
+    expect(clean("Ana Quill\nB.S. Nursing, May 2026, GPA 3.8, honors\nTutor (Sep 2024 - Present)\nUsed .NET, C++")).toBe("B.S. Nursing, GPA 3.8, honors\nTutor\nUsed .NET, C++");
   });
 
-  it("leaves the words of a first line alone when nothing says it is a name", () => {
-    expect(clean("Machine Learning\nWrote Machine code, Learning Go")).toBe("Wrote Machine code, Learning Go");
+  it("leaves a first line alone when nothing says it is a name", () => {
+    expect(clean("Machine Learning\nWrote Machine code, Learning Go")).toBe("Machine Learning\nWrote Machine code, Learning Go");
+  });
+
+  it.each([
+    "Maria de la Cruz\nmcruz@example.com", "Ludwig van Dyke\nluddy1@example.com", "Omar al-Rashid\n(555) 555-0148", "Lopez, Maria\nx1@example.com",
+    "maria lopez\nmaria.lopez@example.com", "Maria Lopez (she/her)\nml@example.com", "MARIA\nLOPEZ\nmlopez9@example.com", "李伟\nliwei@example.com",
+    "Maria Lopez Software Engineer\nx1@example.com", "Maria Lopez Registered Nurse\nmlopezrn@example.com", "José Núñez\njnunez@example.com",
+    "CONTACT\n(555) 555-0148\nruthcalloway@example.com\nSKILLS\nSolidWorks\nMachine Design\nRUTH CALLOWAY\nMechanical Engineer",
+    "Skills\nSolidWorks\nEmma Stone-Park\nMechanical Engineer\nLINKS\nlinkedin.com/in/emma-stone-park-88a1",
+    "Mechanical Engineer\nhello@tessabright.com\nTessa Bright", "RESUME\nDana Kim\nDana Kim ran the lab\nGitHub: dkim99",
+  ])("finds the name in %j", (top) => {
+    const got = clean(`${top}\nEXPERIENCE\nRan the SQL reports with Python`);
+    expect(got).not.toMatch(/maria|cruz|ludwig|dyke|omar|rashid|lopez|李|ruth|calloway|emma|stone|tessa|bright|dana|kim|jos|nunez|núñez|she|@|555/i);
+    expect(got).toContain("Ran the SQL reports with Python");
+    for (const kept of ["Software Engineer", "Registered Nurse", "Mechanical Engineer", "SolidWorks", "Machine Design"]) {
+      if (top.includes(kept)) expect(got).toContain(kept);
+    }
+  });
+
+  it.each([ // a short name is inside many words, and some names are work or tools
+    ["Ava Johnson\nava@example.com", "Skills: Java, JavaScript, SQL"], ["Ana Lopez\nana@example.com", "Data Analyst\nanalytics, analysis, managing"],
+    ["Ian Chen\nichen@example.com", "Kitchen technician"], ["Lin Wu\nlinwu@example.com", "Linux, online, clinical"],
+    ["Taylor Cook\ntcook@example.com", "Line Cook"], ["Ruby Grant\nrgrant@example.com", "Ruby on Rails, Grant writing"], ["Jan van Dyk\njvandyk@example.com", "Drove a van"],
+  ])("under %j keeps %j", (top, kept) => {
+    expect(clean(`${top}\n${kept}`)).toBe(kept);
+  });
+
+  it.each([
+    ["Social media: Instagram, LinkedIn, Canva, Hootsuite"], ["Skills: ICU, OR, ER, telemetry"], ["Imaging: MRI, CT, X-ray"], ["QuickBooks, AR, AP"],
+    ["Certified Medical Assistant, MA"], ["Java, Hibernate, Spring"], ["Measured leakage current"], ["Contributed to MIT-licensed tools"], ["ASP.NET, Socket.io, Amazon.com"],
+    ["Triage in the fall clinic"], ["Taught College Algebra"], ["Node.js, C++, .NET, 3D"],
+  ])("keeps %j whole", (line) => {
+    expect(clean(`Maria Quill\nmquill@example.com\nSKILLS\n${line}`)).toBe(`SKILLS\n${line}`);
+  });
+
+  it.each([
+    ["Chess Engine | Rust, WebAssembly | github.com/nv/chess", "Chess Engine, Rust, WebAssembly"], ["B.S. Computer Science - University of Texas at Austin", "B.S. Computer Science"],
+    ["Built a campus app at Tallis State University in React and Flask", "Built a campus app at in React and Flask"], ["UNIVERSITY OF CHICAGO, B.A. Economics", "B.A. Economics"],
+    ["UC Berkeley - B.S. Data Science", "B.S. Data Science"], ["MIT, Course 6-3", "Course 6-3"], ["Club president, 2025-26", "Club president"], ["Coach (2024- ), 2021–2023", "Coach"], ["Cut calls from 4,000 to 1,900, 32% fewer", "Cut calls from 4,000 to 1,900, 32% fewer"], ["Call +44 7700 900123 or 555-0163", "Call or"], ["Penn State | Georgia Tech", ""], ["Research Assistant, Stanford", "Research Assistant"],
+    ["Teaching Assistant Tallis State University", "Teaching Assistant"], ["Nurse Extern Dayton, OH", "Nurse Extern"], ["Harlow Falls, OH 44999, USA", ""], ["Akron, Ohio", ""],
+    ["Lakeshore University of Harlow Valley, School of Information", "School of Information"], ["Flint Hills College of Aviation, Akron, OH", ""], ["Kish Bend Technical College", ""],
+    ["GitHub: jsmith99", ""], ["Twitter @jsmith99", "Twitter"], ["Portfolio: jsdev.io", ""], ["Date of birth: 03/12/2001", ""],
+    ["Cook, 03/2024 - Present", "Cook"], ["Tutor, May 2024 – Aug 2025", "Tutor"], ["Clerk, June to August 2025", "Clerk"], ["Extern (Spring '25)", "Extern"], ["Expected graduation: Spring 2027", "Expected graduation:"],
+  ])("turns %j into %j", (line, left) => {
+    expect(clean(`Maria Quill\nmquill@example.com\nSKILLS\nSQL\nA\nB\nC\nD\n${line}`)).toBe(`SKILLS\nSQL\nA\nB\nC\nD${left && `\n${left}`}`);
+  });
+
+  it("takes the contact line at the top out whole, with its labels", () => {
+    expect(clean("Maria Quill\nEmail: mq@example.com | LinkedIn | GitHub | mariaquill.dev | Akron, OH\nSQL")).toBe("SQL");
+  });
+
+  it("keeps a headline when the text is cleaned again", () => {
+    const once = clean("Omar Haddad\nMachine Operator\nomar@example.com\nMachine Operator, Orbit Mfg\nJava, Hibernate, Spring");
+    expect(once).toBe("Machine Operator\nMachine Operator, Orbit Mfg\nJava, Hibernate, Spring");
+    expect(clean(once)).toBe(once);
+  });
+
+  it("is quick on a file with a picture or one endless line in it", () => {
+    const start = performance.now();
+    clean(`data:image/png;base64,${"iVBORw0KGgo".repeat(100_000)}\nSQL`);
+    clean("Built Things ".repeat(100_000));
+    clean("a@".repeat(90) + " " + "University ".repeat(20_000));
+    clean("Aaaa ".repeat(20_000) + "\naaaaaaaaaaaaaaaaaaaaaaaaab@example.com");
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 
   it("keeps a first line that isn't a name", () => {
@@ -86,6 +149,12 @@ describe("fitted", () => {
       expect(mine.want).toHaveLength(200);
     }
   });
+
+  it("doesn't cut an emoji in half", () => {
+    for (const mine of [fitted({ resume: `${"a".repeat(MAX_RESUME - 1)}😀b`, want: `${"w".repeat(199)}😀` }), fitted({ resume: "😀".repeat(9000), want: "" })]) {
+      expect(new TextDecoder().decode(new TextEncoder().encode(mine.resume + mine.want))).toBe(mine.resume + mine.want);
+    }
+  });
 });
 
 /** A zip with one deflated file in it, the way Word writes them. */
@@ -113,6 +182,15 @@ describe("files", () => {
 
   it("reads a Word file", async () => {
     expect((await docxText(zip("word/document.xml", `<w:document><w:body>${body}</w:body></w:document>`))).trim()).toBe("Maria Lopez\nR&D intern – café 2026");
+  });
+
+  it("leaves out what Word writes besides the text", async () => {
+    const xml = '<w:p><w:r><mc:AlternateContent><mc:Choice><wp:anchor><wp:posOffset>-6350</wp:posOffset><wp14:pctWidth>40</wp14:pctWidth><w:t>Side</w:t></wp:anchor></mc:Choice><mc:Fallback><w:t>Side</w:t></mc:Fallback></mc:AlternateContent></w:r><w:r><w:t> note</w:t></w:r></w:p>' +
+      '<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="x"/></w:rPr></w:pPr><w:r><w:t>Keep me</w:t></w:r><w:del w:id="2"><w:r><w:delText>gone</w:delText></w:r></w:del><w:r><w:instrText xml:space="preserve"> HYPERLINK </w:instrText></w:r></w:p>';
+    expect((await docxText(zip("word/document.xml", xml))).trim()).toBe("Side note\nKeep me");
+    const start = performance.now();
+    await docxText(zip("word/document.xml", "<w:del>".repeat(100_000) + "<".repeat(100_000)));
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 
   it("reads plain text, and says what is wrong with the rest", async () => {
