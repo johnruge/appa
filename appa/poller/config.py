@@ -77,7 +77,8 @@ class Settings:
     # Of those, at most this many from one host, so a slow host doesn't hold up the rest. At Workday's gap of 2 seconds
     # 15 make a pass last about half a minute, and the points and re-tag queues wait that long for their next turn.
     describe_per_host: int = 15
-    describe_tries: int = 4  # attempts before a job's text is given up on
+    describe_tries: int = 4  # attempts before a job's text is given up on...
+    describe_again: timedelta = timedelta(days=7)  # ...and a job that only waits for it is then asked for this often
     check_batch: int = 50  # direct link checks per round
     check_every: timedelta = timedelta(days=7)
     retag_batch: int = 500

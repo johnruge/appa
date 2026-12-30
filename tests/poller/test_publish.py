@@ -4,7 +4,7 @@ import pytest
 from pollhelp import add_board, add_list, gh, jobs, read
 
 from appa.feeds import Listing
-from appa.poller import publish
+from appa.poller import describe, publish
 
 TEXT = "Help the team with its reports."  # a job is shown only once it is read, so these tests give each one text
 
@@ -111,6 +111,33 @@ def test_a_job_is_shown_as_soon_as_its_own_text_is_read(poller, pg, board, clock
     board.jobs["acme"] = [gh(1, title="Analyst"), gh(2)]  # a read without the text doesn't take it away
     read(poller, sid)
     assert all(j["public"] for j in jobs(pg).values())
+
+
+def test_a_hidden_job_is_asked_for_again_every_week(poller, pg, board, clock):
+    """Half a day of trouble at an employer's site must not hide its jobs for good."""
+    board.jobs["acme"] = [gh(1)]
+    read(poller, add_board(pg))
+    for _ in range(poller.settings.describe_tries):
+        poller.describe_queue()
+        clock.advance(hours=17)
+    board.jobs["acme"] = [gh(1), gh(2)]
+    read(poller, add_board(pg, slug="other"))
+    clock.advance(days=2)
+    board.texts[gh(1).url] = TEXT
+    assert poller.describe_queue() == 0 and not jobs(pg)["greenhouse:1"]["public"]  # not before the week is over
+    clock.advance(days=5)
+    assert poller.describe_queue() == 1 and jobs(pg)["greenhouse:1"]["public"]
+
+
+def test_new_tries_that_come_during_a_pass_are_not_taken_back_by_it(poller, pg, board, lst, monkeypatch):
+    lst.rows = [gh(1)]
+    read(poller, add_list(pg, public_use="discovery_only"))
+    [claimed] = describe.due(poller.pool, poller.settings, poller.clock())  # a pass takes it: no list can fetch it...
+    board.jobs["acme"] = [gh(1)]
+    read(poller, add_board(pg))  # ...and meanwhile the job's own board turns up
+    describe.describe_one(poller.pool, claimed, poller.settings, poller.clock())
+    board.texts[gh(1).url] = TEXT
+    assert poller.describe_queue() == 1 and jobs(pg)["greenhouse:1"]["public"]
 
 
 def test_a_job_whose_text_could_not_be_fetched_is_shown_when_its_board_gives_it(poller, pg, board, clock):

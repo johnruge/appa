@@ -101,16 +101,20 @@ class Limiter:
             )
         log.warning("pausing %s for %.0f s", host, length)
 
-    def challenged(self, host: str, before: int) -> float:
-        """Pause a host that showed a browser check, longer each time in a row; returns how many seconds are left.
-        `before` is what wait_turn returned: of several requests that were out together, only the first counts."""
+    def challenged(self, host: str, before: int, seconds: float | None = None) -> float:
+        """Pause a host that showed a browser check, longer each time in a row, or for the `seconds` it asked for if
+        that is more (up to max_pause); returns how many seconds are left. `before` is what wait_turn returned: of
+        several requests that were out together, only the first counts."""
         pauses = self.settings.challenge_pauses
+        length = max(
+            pauses[min(before, len(pauses) - 1)], min(timedelta(seconds=seconds or 0), self.settings.max_pause)
+        )
         counted = self._one(
             """
             UPDATE fetch_limits SET challenges = challenges + 1, paused_until = greatest(paused_until, now() + %(len)s)
             WHERE host = %(host)s AND challenges = %(before)s RETURNING challenges
             """,
-            {"host": host, "before": before, "len": pauses[min(before, len(pauses) - 1)]},
+            {"host": host, "before": before, "len": length},
         )
         left = self.left(host)
         if counted:
@@ -229,19 +233,19 @@ class PoliteTransport(httpx.BaseTransport):
         try:
             challenges = self.limiter.wait_turn(host)
             response = self.inner.handle_request(request)
+            wait = retry_after(response.headers.get("retry-after"))
             if is_challenge(response):
                 response.close()
-                raise Challenged(f"{host} shows a browser check", self.limiter.challenged(host, challenges))
+                raise Challenged(f"{host} shows a browser check", self.limiter.challenged(host, challenges, wait))
         except Exception:
             READ.errors += 1
             raise
-        wait = retry_after(response.headers.get("retry-after"))
         if response.status_code == 429 or (
             response.status_code == 403 and (wait is not None or host in READ.forbidden)
         ):
             self.limiter.pause(host, wait)
         elif challenges:
-            self.limiter.answered(host, challenges, response.is_success)
+            self.limiter.answered(host, challenges, response.is_success or response.is_redirect)
         if response.status_code == 403:
             # One 403 may only mean "not this endpoint" (Eightfold's old API on tenants that moved to the new
             # one, and the feed then asks the same host again). A second one, or one with Retry-After, pauses.

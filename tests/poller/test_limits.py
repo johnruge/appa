@@ -240,6 +240,52 @@ def test_a_board_waits_for_the_end_of_its_sites_pause_and_never_counts_as_failin
     assert week - timedelta(minutes=1) < wait <= week + poller.settings.pause_spread
 
 
+def test_one_board_that_always_shows_the_check_does_not_close_its_server_for_the_others(poller, pg, web, board, clock):
+    web.routes["https://api.fake.example/boards/bad"] = httpx.Response(429, headers=CHECK)
+    web.routes["https://api.fake.example/boards/good"] = 200
+    bad, good = add_board(pg, slug="bad"), add_board(pg, slug="good")
+    board.jobs["bad"] = lambda: http.get_json("https://api.fake.example/boards/bad")
+    board.jobs["good"] = lambda: http.get_json("https://api.fake.example/boards/good") and []
+    assert read(poller, bad)["error"] == "challenge"
+    assert read(poller, good)["error"] == "paused"
+    ends = clock.now + timedelta(minutes=10)
+    assert _source(pg, good)["next_poll_at"] < ends + poller.settings.pause_spread
+    assert _source(pg, bad)["next_poll_at"] > clock.now + timedelta(hours=5)  # so the good one asks first...
+    _end_pause(pg, "api.fake.example")
+    assert read(poller, good)["ok"] and not limits.Limiter(poller.pool, poller.settings).paused("api.fake.example")
+    assert read(poller, bad)["error"] == "challenge"  # ...and this counts as a first check again
+    assert round(float(_row(pg, "api.fake.example")["paused_for"]) / 60) == 10
+
+
+def test_a_site_that_showed_a_check_and_then_stops_answering_counts_as_failing(poller, pg, web, board):
+    def gone(request):
+        raise httpx.ConnectError("no answer")
+
+    web.routes["https://api.fake.example/"] = httpx.Response(403, headers=CHECK)
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://api.fake.example/boards/acme")
+    assert read(poller, sid)["error"] == "challenge"
+    _end_pause(pg, "api.fake.example")
+    poller.settings.retry_pauses = (2.0, 8.0)
+    poller.transport.inner = httpx.MockTransport(gone)
+    assert read(poller, sid)["error"] == "network" and _source(pg, sid)["failures"] == 1
+
+
+def test_a_check_lasts_as_long_as_the_site_asks_and_a_redirect_ends_it(poller, pg, web):
+    web.routes["https://x.example/"] = httpx.Response(429, headers=CHECK | {"retry-after": "7200"})
+    with pytest.raises(limits.Challenged):
+        http.get_json("https://x.example/jobs")
+    assert round(float(_row(pg, "x.example")["paused_for"]) / 60) == 120
+    _end_pause(pg, "x.example")
+    web.routes["https://x.example/"] = httpx.Response(302, headers={"location": "https://y.example/jobs"})
+    web.routes["https://y.example/"] = 200
+    http.get_json("https://x.example/jobs")
+    web.routes["https://x.example/"] = httpx.Response(429, headers=CHECK)
+    with pytest.raises(limits.Challenged):
+        http.get_json("https://x.example/jobs")
+    assert round(float(_row(pg, "x.example")["paused_for"]) / 60) == 10
+
+
 def test_a_job_is_not_given_up_because_its_site_shows_a_check(poller, pg, web, board, clock, monkeypatch):
     web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(403, headers=CHECK)
     ask = dataclasses.replace(board.feed, describe=lambda listing: http.get_text(listing.url)[0])
@@ -251,6 +297,8 @@ def test_a_job_is_not_given_up_because_its_site_shows_a_check(poller, pg, web, b
         assert poller.describe_queue() == 0 and len(web.calls) == n + 1
         _end_pause(pg, "job-boards.greenhouse.io")
         clock.advance(minutes=11)
+        assert poller.describe_queue() == 0 and len(web.calls) == n + 1  # others find out if the site is open
+        clock.advance(hours=6)
     web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(200, text="Entry-level role.")
     assert poller.describe_queue() == 1
 

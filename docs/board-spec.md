@@ -132,7 +132,8 @@ Jobright, Simplify). The page shows facts, short quotes and the link. Descriptio
 
 And only once appa has read it: its own text is saved (`has_text`) and its country is settled (`country_check` is
 `ok`). A job that lacks only this is `waiting`: hidden, first in the describe queue, and public in the same transaction
-that settles both. If its text can't be fetched in 4 tries, it stays hidden until a read of its board brings the text.
+that settles both. If its text can't be fetched in 4 tries, it stays hidden, and is asked for again once a week or when a
+read of its board brings the text.
 
 The short quotes on a job's page are its main points: up to 10 duties and 10 requirements, each at most 60 words
 and together at most a third of the posting. The page says how many others the posting has. `appa.tags.points` picks them by rule from the posting's own sections, the

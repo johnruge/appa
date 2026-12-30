@@ -6,7 +6,7 @@ import numpy as np
 from pollhelp import add_board, gh, read
 
 from appa.match.model import DIM, JOB_TOKENS, TITLE_TOKENS
-from appa.poller import matching
+from appa.poller import matching, pointing
 
 ABOUT = "Acme makes software for hospitals. " * 12
 
@@ -180,6 +180,43 @@ def test_a_job_deleted_or_being_saved_meanwhile_costs_only_its_own_row(poller, p
     clock.advance(minutes=2)
     poller.match_jobs(None)
     assert {title for title, _ in _rows(pg)} == {"Cook", "Welder"}
+
+
+def test_a_copy_that_is_being_deleted_is_not_waited_for(poller, pg, board, clock):
+    """The read that deletes it may be waiting for this very batch: then neither would ever end."""
+    text = ABOUT + "\nDuties\n- Fix bugs\n"
+    source = _load(poller, pg, board, [gh(1, title="Analyst I", description=text, location="Boston, MA"),
+                                       gh(2, title="Analyst I", description=text, location="Austin, TX")])  # fmt: skip
+    poller.match_jobs(None)
+    model = Counting()
+    with pg.connect("poller") as c:
+        c.execute("UPDATE job_match SET vec = %s WHERE job_id = (SELECT min(job_id) FROM job_match)", model.jobs(["x"]))
+    clock.advance(hours=7)
+    _load(poller, pg, board, [gh(n, title="Analyst I", description=text, location=place)
+                              for n, place in enumerate(("Boston, MA", "Austin, TX", "Reno, NV"), 1)], source)  # fmt: skip
+    with pg.connect() as deleting:
+        deleting.execute("DELETE FROM job_match WHERE job_id = (SELECT max(job_id) FROM job_match)")
+        with poller.pool.connection() as conn:
+            conn.execute("SET LOCAL lock_timeout = '2s'")
+            assert matching.fill(conn, 10) == 1
+    assert _rows(pg)["Analyst I", "Reno, NV"]["vec"] is not None
+
+
+def test_a_job_deleted_while_points_are_picked_costs_only_its_own(poller, pg, board, monkeypatch):
+    board.jobs["acme"] = [gh(n, title=t, description=ABOUT + t) for n, t in enumerate(("Cook", "Welder"), 1)]
+    read(poller, add_board(pg))
+    points = pointing.points.points
+
+    def slow(text):
+        """Pick them while another thread deletes one of the jobs."""
+        with pg.connect() as c:
+            c.execute("DELETE FROM jobs WHERE title = 'Cook'")
+        return points(text)
+
+    monkeypatch.setattr(pointing.points, "points", slow)
+    with poller.pool.connection() as conn:
+        assert pointing.fill(conn, 10) == 2
+        assert conn.execute("SELECT count(*) AS n FROM job_points").fetchone()["n"] == 1
 
 
 def test_the_website_cannot_change_rows(pg):

@@ -228,15 +228,18 @@ class Poller:
                 """Read the list."""
                 return feed.fetch(FeedOptions(max_results=s.max_results))
 
-        pauses = list(s.retry_pauses)
+        pauses, first = list(s.retry_pauses), None
         while True:
             limits.start_read()
             try:
                 listings = [x for x in call() if isinstance(x, Listing)]
                 break
             except Exception as e:
+                if first and isinstance(e, limits.HostPaused):
+                    raise first from e  # the site was held for this read's own first try: that failure is the news
                 if not pauses or not transient(error_class(e)):
                     raise
+                first = first or e
                 self.sleep(pauses.pop(0) * random.uniform(0.8, 1.2))
         complete = (
             source["complete"]
@@ -295,7 +298,8 @@ class Poller:
 
     def _failed(self, source: dict, started: datetime, cls: str, left: float = 0) -> dict:
         """Record a failed read and schedule the next try: when the host's pause ends, `left` seconds from now, or
-        with backoff (set aside after many failures)."""
+        with backoff (set aside after many failures). The source that met a browser check waits its usual time too: if
+        only this one shows it, another finds the host open, and it doesn't close the host for all of them again."""
         s = self.settings
         now = self.clock()
         failures = source["failures"] + (0 if cls in HOST_WAITS else 1)
@@ -303,7 +307,10 @@ class Poller:
         if failures >= s.disable_after:  # set aside: re-probed weekly, even when the host was only paused
             wait = s.reprobe_every
         elif cls in HOST_WAITS:
-            wait = timedelta(seconds=left) + s.pause_spread * random.random()
+            wait = timedelta(seconds=left)
+            if cls == "challenge":
+                wait = max(wait, source["poll_every"])
+            wait += s.pause_spread * random.random()
         else:
             wait = min(source["poll_every"] * 2 ** (failures - 1), s.max_backoff)
         with self.pool.connection() as conn:

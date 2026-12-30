@@ -1,11 +1,12 @@
-"""The describe queue: fetch posting text for open jobs whose source didn't include it, with the feed's own
-detail() or describe(), and ask the page of jobs whose country isn't clear (appa/poller/scoping.py). No job is shown
-before that, so the ones that only wait for it (jobs.waiting) come first, and the ones that may not be shown anyway
-last. Within each, jobs whose title says new grad or entry (the title alone is often wrong about those) go before jobs
-with no clear level, and new ones before old. Bounded per pass: each takes a few jobs from many hosts, and each request
-is paced per host (limits.py). A job whose text keeps failing is retried with growing waits and then left alone, hidden
-if it has no text; a host that asks us to slow down is waited for, which isn't the job's failure. When text arrives the
-job is re-tagged, and shown if it may be.
+"""The describe queue: fetch posting text for open jobs whose source didn't include it, with the feed's own detail()
+or describe(), and ask the page of jobs whose country isn't clear (appa/poller/scoping.py). No job is shown
+before that, so the ones that only wait for it (jobs.waiting) come first, and the ones that may not be shown
+anyway last. Within each, jobs whose title says new grad or entry (the title alone is often wrong about those) go
+before jobs with no clear level, and new ones before old. Bounded per pass: each takes a few jobs from many
+hosts, and each request is paced per host (limits.py). A job whose text keeps failing is retried with growing
+waits, and then once a week, after all the others, for as long as it is hidden for that; a host that asks us to
+slow down is waited for, which isn't the job's failure. When text arrives the job is re-tagged, and shown if it
+may be.
 """
 
 from __future__ import annotations
@@ -41,9 +42,10 @@ _NEED = (
 )
 _DUE = f"""
     WITH unread AS (
-      SELECT id, waiting, first_seen_at, {_NEED} AS need, {limits.pace_key_sql("url")} AS host
+      SELECT id, waiting AND describe_tries < %(tries)s AS waiting, first_seen_at, {_NEED} AS need,
+             {limits.pace_key_sql("url")} AS host
       FROM jobs
-      WHERE (NOT has_text OR country_check <> 'ok') AND closed_at IS NULL AND describe_tries < %(tries)s
+      WHERE (NOT has_text OR country_check <> 'ok') AND closed_at IS NULL AND (describe_tries < %(tries)s OR waiting)
         AND (describe_after IS NULL OR describe_after <= %(now)s)),
     ranked AS (
       SELECT u.*, row_number() OVER (PARTITION BY host ORDER BY waiting DESC, need, first_seen_at DESC, id) AS turn
@@ -98,7 +100,7 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
         describers = [d for d in (_describer(*f.split(":", 1)) for f in job["feeds"]) if d]
     except ValueError:  # a stored row a Listing won't accept: nothing can describe it
         describers = []
-    text, page, ok, wait = "", None, False, False
+    text, page, ok, wait = "", None, False, timedelta(0)
     for describe in describers[:2]:
         try:
             got = describe(listing)
@@ -106,7 +108,8 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
             text = tagging.visible_text(page.text if page else got)
         except Exception as e:  # feeds raise httpx and parse errors; any of them means "not this time"
             log.info("describe failed for job %s: %s", job["id"], type(e).__name__)
-            wait = wait or _told_to_wait(e)
+            if _told_to_wait(e):  # a page that shows a browser check mustn't be the one that asks its site first again
+                wait = max(wait, settings.board_every if isinstance(e, limits.Challenged) else settings.min_pause)
             continue
         if text or (page and page.hints.get("country")):
             ok = True
@@ -118,20 +121,22 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
                 tagging.save_page(conn, job["id"], page, now)
             tagging.tag_safely(conn, job["id"])
             conn.execute(  # its country or text is still missing: count the try, or it's asked forever
-                "UPDATE jobs SET describe_tries = describe_tries + 1 "
-                "WHERE id = %s AND (country_check <> 'ok' OR NOT has_text)",
-                (job["id"],),
+                "UPDATE jobs SET describe_tries = least(describe_tries + 1, %(most)s), "
+                "describe_after = CASE WHEN describe_tries + 1 >= %(most)s THEN %(later)s ELSE describe_after END "
+                "WHERE id = %(id)s AND (country_check <> 'ok' OR NOT has_text)",
+                {"id": job["id"], "most": settings.describe_tries, "later": now + settings.describe_again},
             )
             _settle(conn, job["id"], now, settings)
         elif wait:  # try again after the host's pause, without using up one of the job's tries
-            conn.execute("UPDATE jobs SET describe_after = %s WHERE id = %s", (now + settings.min_pause, job["id"]))
+            conn.execute("UPDATE jobs SET describe_after = %s WHERE id = %s", (now + wait, job["id"]))
         else:
-            tries = job["describe_tries"] + 1 if describers else settings.describe_tries  # nothing can describe it
-            conn.execute(
-                "UPDATE jobs SET describe_tries = %s, describe_after = %s WHERE id = %s",
-                (tries, now + timedelta(hours=2**tries), job["id"]),
-            )
-            if tries >= settings.describe_tries:  # the page won't say: decide without it
+            tries = min(job["describe_tries"] + 1, settings.describe_tries) if describers else settings.describe_tries
+            gave_up = tries == settings.describe_tries
+            counted = conn.execute(  # not if a board has just given it new tries (save.py), which clears describe_after
+                "UPDATE jobs SET describe_tries = %s, describe_after = %s WHERE id = %s AND describe_after IS NOT NULL",
+                (tries, now + (settings.describe_again if gave_up else timedelta(hours=2**tries)), job["id"]),
+            ).rowcount
+            if counted and gave_up:  # the page won't say: decide without it
                 _settle(conn, job["id"], now, settings)
     return ok
 

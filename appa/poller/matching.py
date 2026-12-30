@@ -13,6 +13,7 @@ from psycopg_pool import ConnectionPool
 
 from appa.match import board, words
 from appa.match.model import TITLE_TOKENS, Model, reads
+from appa.poller.pointing import still_there
 
 # What a row is made from.
 _SOURCE = "md5(concat_ws(E'\\n', j.company, j.title, t.hash, p.version, p.hash))"
@@ -28,9 +29,6 @@ _DUE = f"""
       ORDER BY j.first_seen_at DESC LIMIT %s) d
     JOIN jobs j ON j.id = d.id LEFT JOIN job_text t ON t.job_id = j.id LEFT JOIN job_points p ON p.job_id = j.id
 """
-# The jobs that are still there, kept from being deleted until their rows are in. One that a read is saving or deleting
-# right now is left for the next pass: waiting for it here could end in a deadlock.
-_STILL_THERE = "SELECT id FROM jobs WHERE id = ANY(%s) FOR KEY SHARE SKIP LOCKED"
 # A job whose title, points and text give the model the same words as before keeps its numbers.
 _SAVE = """
     INSERT INTO job_match (job_id, kin, terms, counts, reads, source, version, changed_at)
@@ -45,7 +43,8 @@ _SAVE = """
 _COPY = """
     UPDATE job_match m SET vec = d.vec, changed_at = clock_timestamp()
     FROM (SELECT DISTINCT ON (reads) reads, vec FROM job_match WHERE vec IS NOT NULL AND reads = ANY(%s)) d
-    WHERE m.reads = d.reads AND m.vec IS NULL
+    WHERE m.reads = d.reads AND m.job_id IN (  -- a row in use now is left: the model's pass finds it
+      SELECT job_id FROM job_match WHERE reads = ANY(%s) AND vec IS NULL FOR UPDATE SKIP LOCKED)
 """
 _UNREAD = f"""
     SELECT m.job_id, m.reads, j.title, p.duties, p.asks, left(t.text, {words.MAX_BODY}) AS text
@@ -80,10 +79,10 @@ def fill(conn: Connection, limit: int) -> int:
         rows.append((row.job_id, row.kin, row.terms, row.counts, digest, r["source"], words.VERSION))
         told.append(digest)
     if rows:
+        there = still_there(conn, [r["id"] for r in due])
         with conn.cursor() as cur:
-            there = {r["id"] for r in cur.execute(_STILL_THERE, ([r["id"] for r in due],))}
             cur.executemany(_SAVE, [row for row in rows if row[0] in there])
-            cur.execute(_COPY, (told,))
+            cur.execute(_COPY, (told, told))
     return len(rows)
 
 
