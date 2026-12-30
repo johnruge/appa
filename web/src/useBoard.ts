@@ -5,16 +5,19 @@ import { type ApiError, api, type Facets, type Job, type Reading } from "./api.t
 import { apiParams, type Filters } from "./filters.ts";
 import type { Place } from "./places.ts";
 
+/** How far down the page is, and the table inside it (which scrolls by itself on a big enough screen). */
+export type Scroll = { page: number; table: number };
+
 export type Board = {
   jobs: Job[];
   reading: Reading | null;
   total: number | null; // matching jobs on every page together
   loading: boolean;
   problem: string;
-  scrollY: number; // where the person was, so Back returns them there
+  scroll: Scroll; // where the person was, so Back returns them there
 };
 
-const EMPTY: Board = { jobs: [], reading: null, total: null, loading: true, problem: "", scrollY: 0 };
+const EMPTY: Board = { jobs: [], reading: null, total: null, loading: true, problem: "", scroll: { page: 0, table: 0 } };
 
 // Views already loaded, so Back from a job shows the same list at once and at the same place.
 const kept = new Map<string, { board: Board; at: number }>();
@@ -34,11 +37,11 @@ function keep(key: string, board: Board) {
   while (kept.size > KEEP_AT_MOST) kept.delete(kept.keys().next().value as string);
 }
 
-/** Note how far down the page the person was in this view. */
-export function keepScroll(filters: Filters, scrollY: number) {
+/** Note how far down the person was in this view. */
+export function keepScroll(filters: Filters, scroll: Scroll) {
   const key = apiParams(filters).toString();
   const board = remembered(key);
-  if (board) keep(key, { ...board, scrollY });
+  if (board) keep(key, { ...board, scroll });
 }
 
 /** The page of jobs these filters ask for, newest first, and a way to ask again after a failure. */

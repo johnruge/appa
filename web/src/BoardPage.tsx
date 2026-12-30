@@ -1,5 +1,5 @@
 // The board: a title search, how it was read, the filters, and a page of jobs, newest first.
-import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jobAddress, rememberBoard } from "./address.ts";
 import type { Job, Reading } from "./api.ts";
 import { FilterPanel } from "./FilterPanel.tsx";
@@ -27,7 +27,7 @@ export function BoardPage({ search }: { search: string }) {
   const facets = useFacets(filters);
   const places = usePlaces();
   const now = useNow();
-  const list = useRef<HTMLDivElement>(null);
+  const table = useRef<HTMLDivElement>(null);
   const turned = useRef(false); // a page link was used, and the list hasn't been shown from its top yet
   const latest = useRef(filters);
   latest.current = filters;
@@ -50,16 +50,26 @@ export function BoardPage({ search }: { search: string }) {
 
   // Coming back from a job puts the list where it was.
   useLayoutEffect(() => {
-    if (board.scrollY > 0 && board.jobs.length > 0) window.scrollTo(0, board.scrollY);
+    if (board.jobs.length === 0) return;
+    if (board.scroll.page > 0) window.scrollTo(0, board.scroll.page);
+    if (table.current) table.current.scrollTop = board.scroll.table;
   }, []); // only when the page is first drawn
 
-  // Turning a page starts at the top of the list, for the eyes and for a screen reader.
+  // Other jobs start at the top of the table.
+  const shown = useRef(search);
   useLayoutEffect(() => {
-    if (!turned.current) return;
-    list.current?.scrollIntoView();
+    if (shown.current !== search && table.current) table.current.scrollTop = 0;
+    shown.current = search;
+  }, [search]);
+
+  // Turning a page shows the table from its top, for the eyes and for a screen reader. Where the table scrolls by
+  // itself its top is already in view, and the page stays still.
+  useLayoutEffect(() => {
+    if (!turned.current || !table.current) return;
+    if (table.current.getBoundingClientRect().top < 0) table.current.scrollIntoView();
     if (board.loading) return;
     turned.current = false;
-    list.current?.focus({ preventScroll: true });
+    table.current.focus({ preventScroll: true });
   }, [filters.page, board.loading]);
 
   /** Show the board with other filters, from page 1 (a new history step, so Back undoes it). */
@@ -77,7 +87,7 @@ export function BoardPage({ search }: { search: string }) {
   }
 
   const remember = () => {
-    keepScroll(filters, window.scrollY);
+    keepScroll(filters, { page: window.scrollY, table: table.current?.scrollTop ?? 0 });
     rememberBoard(location.pathname + location.search);
   };
   return (
@@ -109,15 +119,14 @@ export function BoardPage({ search }: { search: string }) {
 
       <FilterPanel filters={filters} facets={facets} places={places} set={set} />
 
-      <div ref={list} className="list" tabIndex={-1}>
-        <Results board={board} now={now} remember={remember} again={again} page={filters.page}
-          address={(page) => boardAddress({ ...filters, page })} onTurn={() => { turned.current = true; }} />
-      </div>
+      <Results table={table} board={board} now={now} remember={remember} again={again} page={filters.page}
+        address={(page) => boardAddress({ ...filters, page })} onTurn={() => { turned.current = true; }} />
     </>
   );
 }
 
 type ResultsProps = {
+  table?: RefObject<HTMLDivElement | null>;
   board: Board;
   now: Date;
   remember: () => void;
@@ -127,25 +136,31 @@ type ResultsProps = {
   onTurn: () => void; // a page link was used
 };
 
-/** One page of the list: a status line, the jobs, and links to the other pages. */
-export function Results({ board, now, remember, again, page, address, onTurn }: ResultsProps) {
+/** One page of jobs as a table: a heading row that stays in view, the jobs under it, and links to the other pages.
+It is a list in the markup, which suits a job better than cells do, so the column names are only for the eyes. */
+export function Results({ table, board, now, remember, again, page, address, onTurn }: ResultsProps) {
   const last = pageCount(board.total ?? 0);
   const past = !board.loading && !board.problem && board.jobs.length === 0 && page > 1; // an old or made-up address
   return (
     <section className="results" aria-label="Jobs" aria-busy={board.loading}>
-      <p role="status" className={board.problem ? "problem" : board.loading ? "working" : "small"}>
-        {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last))}
-      </p>
-      {board.problem && <p><button type="button" onClick={again}>Try again</button></p>}
-      {past && <p><Link href={address(1)} keepScroll onClick={onTurn}>Go to page 1</Link></p>}
-      {board.jobs.length > 0 && (
-        <ol className="jobs">
-          {board.jobs.map((job) => <li key={job.id}><JobRow job={job} now={now} remember={remember} /></li>)}
-        </ol>
-      )}
+      <div ref={table} className="table" tabIndex={-1}>
+        <div className="heading small">
+          <p role="status" className={board.problem ? "problem" : board.loading ? "working" : undefined}>
+            {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last))}
+          </p>
+          {board.jobs.length > 0 && <><span aria-hidden="true">Location</span><span aria-hidden="true" className="when">Dropped</span></>}
+        </div>
+        {board.problem && <p className="empty"><button type="button" onClick={again}>Try again</button></p>}
+        {past && <p className="empty"><Link href={address(1)} keepScroll onClick={onTurn}>Go to page 1</Link></p>}
+        {board.jobs.length > 0 && (
+          <ol className="jobs">
+            {board.jobs.map((job) => <li key={job.id}><JobRow job={job} now={now} remember={remember} /></li>)}
+          </ol>
+        )}
+      </div>
       {board.jobs.length > 0 && <Pager page={page} last={last} address={address} onTurn={onTurn} />}
       {board.jobs.length > 0 && page === MAX_PAGE && (
-        <p className="small">Pages stop at {MAX_PAGE}. Add a filter or a search to see older jobs.</p>
+        <p className="small after">Pages stop at {MAX_PAGE}. Add a filter or a search to see older jobs.</p>
       )}
     </section>
   );

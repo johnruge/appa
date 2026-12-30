@@ -14,7 +14,7 @@ const job: Job = {
   start_date: null, start_immediately: false, posted_at: null, first_seen_at: null, dropped_at: null,
   closed_at: null, repost_of: null, reposted: false, closed: false,
 };
-const base: Board = { jobs: [], reading: null, total: null, loading: false, problem: "", scrollY: 0 };
+const base: Board = { jobs: [], reading: null, total: null, loading: false, problem: "", scroll: { page: 0, table: 0 } };
 
 /** The list's markup for a board state. */
 function list(board: Partial<Board>, page = 1): string {
