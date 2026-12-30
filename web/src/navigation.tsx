@@ -35,9 +35,9 @@ export function Link({ keepScroll, ...rest }: LinkProps) {
 }
 
 /** A link to an employer's page: a new tab that learns nothing about this site. */
-export function OutLink({ href, children, label }: { href: string; children: string; label?: string }) {
+export function OutLink({ href, children, label, className }: { href: string; children: string; label?: string; className?: string }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} className={className}>
       {children}
     </a>
   );
