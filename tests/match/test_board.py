@@ -2,6 +2,7 @@
 
 import tracemalloc
 import zlib
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -41,7 +42,7 @@ def rows(jobs=JOBS, model=None):
     out = []
     for i, (company, title, text) in jobs.items():
         row, reads = b.job_row(i, company, title, [], text)
-        out.append(b.Row(row.job_id, row.kin, row.terms, row.counts, model.jobs([reads])[0] if model else None))
+        out.append(replace(row, vec=model.jobs([reads])[0], title_vec=model.jobs([title])[0]) if model else row)
     return out
 
 
@@ -57,24 +58,63 @@ def best(board, resume="", want="", allowed=tuple(JOBS), model=None):
     return board.match(b.ask(resume, want, model), np.array(allowed))
 
 
-def test_a_resume_finds_its_niche_and_says_why():
-    first = best(built(), "Wrote CUDA kernels. Served models with vLLM and TensorRT.")[0]
-    assert first.job_id == 1
-    assert len(first.why) == b.WHY and set(first.why) <= {"CUDA", "kernels", "vLLM", "TensorRT", "Served"}
+def test_a_resume_finds_its_niche():
+    assert best(built(), "Wrote CUDA kernels. Served models with vLLM and TensorRT.")[0].job_id == 1
 
 
-def test_filler_words_are_never_given_as_the_reason():
-    jobs = rows(
-        {
-            1: ("Acme", "Rigger", "You ran the crane and wrote reports."),
-            2: ("Acme", "Baker", "Bread."),
-            3: ("Acme", "Usher", "Doors."),
-        }
-    )
+# What a program of these names reads like, and an engineer who only mentions the tool those other jobs live by.
+STAFF = {
+    "Software Engineer": "Ship features in TypeScript and Python behind an API. Review code, fix bugs.",
+    "Product Engineer": "Build product features end to end in TypeScript, talk to users, review code.",
+    "Revenue Operations Analyst": "Own HubSpot. HubSpot reports, HubSpot workflows, pipeline and quota dashboards.",
+    "Marketing Coordinator": "Send campaigns in HubSpot, plan events, write posts.",
+    "Line Cook": "Prep, grill and clean.",
+}
+ENGINEER = "Built features in TypeScript and Python. Fixed bugs, reviewed code. Synced contacts with the HubSpot API."
+
+
+def staffed(model=None, many=8):
+    """A board with `many` companies that each have every job in STAFF."""
+    kinds = list(STAFF.items())
+    jobs = {n * 10 + k: (f"Firm {n}", *kind) for n in range(1, many + 1) for k, kind in enumerate(kinds)}
+    out = b.Board()
+    out.put(rows(jobs, model))
+    return out, {i: title for i, (_, title, _) in jobs.items()}
+
+
+@pytest.mark.parametrize("model", [None, FakeModel()])
+def test_a_tool_on_the_side_does_not_pull_in_other_kinds_of_work(model):
+    board, titles = staffed(model)
+    got = [titles[f.job_id] for f in best(board, ENGINEER, allowed=tuple(titles), model=model)]
+    assert set(got[:16]) == {"Software Engineer", "Product Engineer"}
+
+
+def test_what_the_best_matches_are_called_brings_up_more_of_them():
+    """A title says what the job is, also where the text says little."""
+    jobs = {n: (f"Firm {n}", "Forward Deployed Engineer", "Work with customers, write Python.") for n in range(1, 12)}
+    jobs |= {n: (f"Firm {n}", "Operations Associate", "Work with customers, write memos.") for n in range(20, 32)}
+    jobs |= {40: ("Quiet", "Forward Deployed Engineer", "Join us."), 41: ("Quiet", "Operations Associate", "Join us.")}
     board = b.Board()
-    board.put(jobs)
-    [fit] = best(board, "Ran a crane. Wrote things.", allowed=(1, 2, 3))
-    assert fit.why == ("crane",)
+    board.put(rows(jobs))
+    score = {f.job_id: f.score for f in best(board, "Python for customers.", allowed=tuple(jobs))}
+    assert score[40] > 0.3 and 41 not in score
+
+
+def test_a_job_scores_the_same_whatever_else_is_shown():
+    board, titles = staffed(FakeModel())
+    every = {f.job_id: f.score for f in best(board, ENGINEER, allowed=tuple(titles), model=FakeModel())}
+    few = best(board, ENGINEER, allowed=(12, 13, 14), model=FakeModel())
+    assert few and all(f.score == every[f.job_id] for f in few)
+
+
+def test_the_level_decides_between_jobs_that_fit_alike():
+    board, titles = staffed()
+    ids = np.array(sorted(titles))
+    suits = np.where(ids == 50, 0.05, 0.0)
+    got = board.match(b.ask(ENGINEER, "", None), ids, suits)
+    plain = board.match(b.ask(ENGINEER, "", None), ids)
+    assert got[0].job_id == 50 and plain[0].job_id != 50
+    assert board.match(b.ask("zymurgy", "", None), ids, suits) == []  # it adds to a fit, and isn't one
 
 
 def test_only_allowed_jobs_come_back():
@@ -136,20 +176,8 @@ def test_many_small_updates_give_the_same_answer_as_one_load(step):
     often.put(all_rows[:40])  # and again
     assert len(often._blocks) < 10 and often.ids() == once.ids()
     resume = "skill3 skill17 skill200 skill44"
-    want = [(f.job_id, f.score, f.why) for f in best(once, resume, allowed=tuple(jobs))]
-    assert want and [(f.job_id, f.score, f.why) for f in best(often, resume, allowed=tuple(jobs))] == want
-
-
-def test_wants_are_split():
-    assert b.wants("ML engineer, data analyst or CI/CD engineer; ,") == [
-        "ML engineer",
-        "data analyst",
-        "CI/CD engineer",
-    ]
-    assert len(b.wants(", ".join(f"job{i}" for i in range(20)))) == b.MOST_WANTS
-    assert b.wants("the, and") == []
-    assert b.wants("OR nurse, ICU or OR nurse") == ["OR nurse", "ICU", "OR nurse"]  # an operating room nurse
-    assert best(built(), "", "C++or Java, React") != []
+    want = [(f.job_id, f.score) for f in best(once, resume, allowed=tuple(jobs))]
+    assert want and [(f.job_id, f.score) for f in best(often, resume, allowed=tuple(jobs))] == want
 
 
 def test_what_someone_wants_is_read_as_they_mean_it():
@@ -174,7 +202,23 @@ def test_what_someone_wants_is_read_as_they_mean_it():
                         ("new grad accountant", 8), ("accountant", 9), ("data entry", 10), ("entry level data entry clerk", 10),
                         ("entry-level data", 11), ("finance, I enjoy it", 12), ("finance but it has to be fun", 12)):  # fmt: skip
         assert best(board, "", want, allowed=tuple(jobs))[0].job_id == first, want
-    assert b.wants("finance, I enjoy it") == ["finance", "I enjoy it"]
+    assert best(board, "", "C++or Java, sales") != []
+
+
+def test_a_wish_in_a_sentence_asks_for_the_job_it_names():
+    jobs = {
+        1: ("A", "Machine Learning Engineer", "Train models."),
+        2: ("B", "Sales Representative - Remote", "Sell plans. Remote is fine."),
+        3: ("C", "Chicago Store Clerk", "Small company, big heart."),
+        4: ("D", "Sales Engineer, Machine Learning", "Sell models."),
+    }
+    board = b.Board()
+    board.put(rows(jobs))
+    wish = "machine learning engineer at a small company in Chicago, remote is fine, no sales"
+    assert [f.job_id for f in best(board, "", wish, allowed=tuple(jobs))] == [1, 4]
+    resume = "Trained models to sell plans."
+    assert best(board, resume, wish, allowed=tuple(jobs))[0].job_id == 1
+    assert best(board, resume, "no sales", allowed=tuple(jobs)) == best(board, resume, "", allowed=tuple(jobs))
 
 
 def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):
@@ -183,7 +227,7 @@ def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):
     rng = np.random.default_rng(0)
     board = b.Board()
     board.put(rows({i: (f"C{i}", "Role", " ".join(rng.choice(vocab, 200))) for i in range(1, 400)}))
-    places = sum(len(block.terms) for block in board._blocks)
+    places = sum(len(block.row) for block in board._blocks)
     asked = b.ask(" ".join(vocab), "", None)
     tracemalloc.start()
     got = board.match(asked, np.arange(1, 400))

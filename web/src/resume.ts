@@ -22,9 +22,10 @@ const DATE = new RegExp([
 ].join("|"), "gi");
 
 const SITE = "(?:com|io|dev|me|net|org|app|ai|co|edu|tech|design|xyz|site|page|link)";
-const PHONE = "(?:\\+?\\b\\d{1,2}[\\s.-]{0,2})?(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]{0,3}\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}-\\d{4}\\b|\\+\\d[\\d\\s().-]{7,17}\\d";
+const GAP = "[\\s./\\-‐-―•·]"; // between the parts of a number: any dash will do
+const PHONE = `(?:\\+?\\b\\d{1,2}${GAP}{0,2})?(?:\\(\\d{3}\\)|\\b(?!\\d{3}-\\d{3}${GAP}{2,3}(?:19|20)\\d\\d\\b)\\d{3})${GAP}{0,3}\\d{3}${GAP}{0,3}\\d{4}\\b|\\b\\d{3}[\\-‐-―]\\d{4}\\b|\\+\\d[\\d\\s().\\-‐-―]{7,17}\\d`;
 const PIECES = [ // what a contact detail looks like
-  "\\S+@\\S+", "https?://\\S+", "\\bwww\\.\\S+", PHONE,
+  "\\S+@\\S+", "https?://\\S+", "\\bwww\\.\\S+", PHONE, "\\b\\d{3}-\\d\\d-\\d{4}\\b", // the last is a Social Security number
   "\\S*\\b(?:linkedin|github|gitlab|bitbucket|behance|dribbble|kaggle|leetcode|twitter|instagram|facebook)\\.(?:com|io|net|org)\\S*",
   `\\b(?!(?:asp|vb|ado)\\.net|(?:socket|draw)\\.io|(?:monday|amazon|salesforce)\\.com)[\\w-]+(?:\\.[\\w-]+)*\\.${SITE}/\\S*`, // but not ASP.NET/C#
   "(?<![\\w.])@[a-z]\\w{2,}(?![\\w/])", // @mlopez
@@ -38,7 +39,16 @@ const DOMAIN = new RegExp(`(?<=^|[|·•,\\s])[\\w-]+\\.${SITE}(?=\\s*(?:$|[|·�
 
 const PRONOUNS = /\(?\b(?:she|he|they|ze)\s*\/\s*(?:her|hers|him|his|them|theirs|they|she|he|zir)\b(?:\s*\/\s*[a-z]+)?\)?/gi;
 const BORN = /\b(?:date of birth|dob|born on|birth ?date)\b.*/i;
-const STREET = /\b\d+\s+(?:[NSEW]\.?\s+)?(?:[A-Z0-9][\w.]*\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Pkwy|Terrace)\b\.?(?:,?\s*(?:Apt|Unit|Suite|#)\.?\s*\w+)?/g;
+// A home address. The number isn't a year, as in "2023 Union Square Hospitality".
+const NUMBER = "\\b(?!(?:19|20)\\d\\d\\b)\\d+\\s+(?:[NSEW]\\.?\\s+)?(?:[A-Z0-9][\\w.]*\\s+){1,4}";
+const UNIT = "(?:Apt|APT|apt|Unit|UNIT|unit|Suite|SUITE|#)\\.?\\s*(?:[A-Z]{0,2}-?\\d[\\w-]*|[A-Z])\\b"; // 4B, PH2, but not Unit Testing
+const WAYS = "St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Pkwy|Terrace";
+const STREET = new RegExp(`${NUMBER}(?:${WAYS})\\b\\.?(?:,?\\s*${UNIT})?`, "g");
+// At the top, where contact details stand, in any letters and with words that are also a firm's (Circle K) or a ward's (Unit).
+const MORE_WAYS = `${WAYS}|Ter|Terr|Cir|Circle|Trl|Trail|Hwy|Sq|Square|Parkway|Highway|Loop|Run|Cove`.split("|").flatMap((w) => [w, w.toUpperCase(), w.toLowerCase()]).join("|");
+const NUMBERED = "\\b\\d+\\s+(?:[NSEW]\\.?\\s+)?(?:[A-Z0-9][\\w.'’-]*\\s+){0,4}[A-Z0-9][\\w.'’-]*";
+const HOME = new RegExp(`${NUMBERED}(?:\\s+(?:${MORE_WAYS})\\b\\.?(?:,?\\s*${UNIT})?|,?\\s+${UNIT})`, "g");
+const DATED = new RegExp(`(?:${MONTH}|spring|summer|fall|autumn|winter|(?<!\\d)[-–—/])\\.?,?\\s*(?:19|20)\\d\\d\\b|\\b(?:19|20)\\d\\d\\s*[\\t–—-]`, "i");
 
 const STATE = "(?:A[KLRZ]|C[AOT]|D[CE]|D\\.C\\.|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)";
 const TOWN = "(?:(?:Mc|Mac|De|La|Le|Du)[A-Z])?[A-Z]?[a-z.'’]+"; // (a word like QuickBooks isn't a town)
@@ -74,6 +84,9 @@ const NAME_WORD = /^["“'(]?(?:(?:al|el|d|o)[-'’])?[\p{Lu}\p{Lo}][\p{L}\p{M}.
 const WORD_TOO = /^(?:cook|baker|carpenter|mason|porter|driver|painter|butcher|barber|farmer|ruby|swift|grant|page|art|bill|may|will)$/i;
 const TOPIC = /(?:ing|tion|ology|ics|istry|ment)$|^(?:data|web|cloud|software|machine|line|team|store|sales|customer|quality|product|project|computer|cook|baker|driver|porter)$/i;
 const TOP = 8; // lines that may hold the name and contact details
+
+const SECTION = /^\W*(?:(?:technical|core|key|professional|work|relevant)\s+)?(?:skills|education|experience|employment|summary|profile|objective|projects|certifications?|licen[sc]es?|languages|interests|activities|awards|contact|about(?: me)?)\W*$/i;
+const NICKNAME = /^(\p{Lu}[\p{L}'’-]+(?: \p{Lu}\.?)?) \((\p{Lu}[\p{L}.'’-]*)\) (\p{Lu}[\p{L}'’-]+)/u;
 
 /** The words of a line up to the first separator: "Maria Lopez | Boston" and "Maria Lopez (she/her)" give the name. */
 const firstPart = (line: string) => (line.split(/\s*[,|·•–—(\t]\s*|\s-\s/)[0] ?? "").trim().split(/\s+/).filter(Boolean);
@@ -156,6 +169,28 @@ function namesFrom(handles: string[], lines: string[]): string[] {
   return [...found];
 }
 
+/** A name that the first line doesn't give: "maria lopez" in small letters, MARIA over LOPEZ, or below "Data Analyst". */
+function nameBelow(top: string[], said: string[]): string {
+  const work = (line: string) => ROLE.test(line) || line.split(" ").some((w) => TOPIC.test(w));
+  // What the text says again beside other words is a skill: Power BI, full stack.
+  const again = (words: string, flags: string) => {
+    const same = new RegExp(`(?<!\\p{L})(?:${words})(?!\\p{L})`, flags);
+    const alone = new RegExp(`^(?:${words})$`, flags); // "Maria Lopez, RN" and "Maria Lopez | Page 2" are the name again
+    return said.some((l) => !CONTACT.test(l) && !alone.test(firstPart(l).join(" ")) && same.test(l) && /\p{L}/u.test(l.split(same).join("").replace(/\bpage\b/i, "")));
+  };
+  const small = top.find((l) => !HEADING.test(l) && !CONTACT.test(l)) ?? "";
+  if (/^\p{Ll}[\p{L}'’-]+(?: \p{Ll}[\p{L}'’.-]*){1,2}$/u.test(small) && !work(small) && !again(small.split(" ").map(escaped).join("|"), "u")) return small;
+  const oneOf = (l: string) => /^(?:(?:de|la|van|von|del|da|di) ){0,2}\p{L}[\p{L}'’-]+$/iu.test(l) && /^\p{Lu}/u.test(l);
+  const [one, two] = [top[0] ?? "", top[1] ?? ""]; // Maria over Lopez
+  if ([one, two].every((l) => oneOf(l) && !work(l) && !SECTION.test(l) && !again(escaped(l), "iu"))) return `${one} ${two}`;
+  for (const [n, line] of top.slice(1, 3).entries()) {
+    if (SECTION.test(top[n]!)) return "";
+    const name = nameIn(line, true);
+    if (name && !work(name) && !/,.*\p{Ll}/u.test(line) && !again(escaped(name), "iu")) return name;
+  }
+  return "";
+}
+
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A part of a name as it may be written elsewhere: LOPEZ, Lopez. */
@@ -163,18 +198,26 @@ const cased = (part: string) =>
   [part, part.toUpperCase(), part.toLowerCase().replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toUpperCase())];
 
 /** A résumé without what looks like who the person is: name, contact details, addresses, schools, places and dates.
-What is left is what they can do, line by line. It goes by rules, so it can miss something: the person sees the result.
-`start`: the text is a résumé's beginning, where a name may stand even without contact details. */
-export function clean(text: string, start = true): string {
+What is left is what they can do, line by line. It goes by rules, so it can miss something in an unusual layout. */
+export function clean(text: string): string {
   const lines = text.replace(/\S{200,}/g, " ").slice(0, 60_000) // a picture in the text would take minutes
     .normalize("NFKC").replace(/\r\n?/g, "\n").split("\n")
-    .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t").replace(/^(?:full )?name\s*[:\t]\s*/i, "")); // a wide gap keeps an employer on the left from the town on the right
+    .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t").replace(/^(?:(?:full )?name\s*[:\t]|(?:resume|résumé|cv|curriculum vitae)(?: (?:of|for)\b:?|\s*[:–—-]))\s*/i, "")); // a wide gap keeps an employer on the left from the town on the right
+  for (const [n, l] of lines.slice(0, 2 * TOP).entries()) { // Jonathan (Jon) Smith, but not Python (Django) Developer
+    lines[n] = l.replace(NICKNAME, (all, first, nick, last) => (ROLE.test(last) ? all : `${first} "${nick}" ${last}`));
+  }
   const said = lines.filter(Boolean);
   const top = said.slice(0, TOP);
   const sure = top.some((l) => CONTACT.test(l));
   const { own, others } = handlesIn(said);
   const names = namesFrom(own, said);
-  if (!names.length && (start || sure)) names.push(nameIn(top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "", sure));
+  if (!names.length) {
+    const first = top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "";
+    const name = nameIn(first, sure);
+    const next = top[top.indexOf(first) + 1] ?? "";
+    const over = ROLE.test(firstPart(first).join(" ")) && next.search(TOWN_THERE) !== 0 && nameIn(next, true); // "Junior Data Analyst" over Maria Lopez
+    names.push((sure && (!name || over) && nameBelow(top, said)) || name);
+  }
   names.push(...namesFrom(others, said));
   if (!names[0]) names.shift();
   const whole = names.length ? new RegExp(`(?<!\\p{L})(?:${names.map((n) => n.split(" ").map(escaped).join("\\s+")).join("|")})(?!\\p{L})`, "giu") : null;
@@ -200,7 +243,11 @@ export function clean(text: string, start = true): string {
     const ranOn = at > 0 && !/\s/.test(line) && CONTACT.test(lines[at - 1]!);
     if (handle && high) l = l.replace(handle, (w) => (((reach || ranOn) && /[\d_@/.-][\p{L}\d]/u.test(w)) || inIt(w) > 1 ? " " : w));
     if (high && (reach || !/\p{L}/u.test(l.replace(LABEL, "")) || !/\s/.test(l))) l = l.replace(LABEL, " ").replace(DOMAIN, " ");
-    if (high && (reach || l.replace(TOWN_THERE, "").trim() === "")) l = l.replace(TOWN_THERE, withoutPlace);
+    const near = high || // or in a list of contact details further down
+      lines.slice(Math.max(0, at - 3), at + 4).some((x) => CONTACT.test(x));
+    const lives = near && !DATED.test(l) && l.search(HOME) >= 0;
+    if (lives) l = l.replace(HOME, " ");
+    if ((high && reach) || lives || (near && l.replace(TOWN_THERE, "").trim() === "")) l = l.replace(TOWN_THERE, withoutPlace);
     l = l.replace(STREET, " ").replace(DATE, " ").replace(/ +/g, " ").replace(PLACE, withoutPlace).replace(SCHOOL, " ");
     l = l.replace(/^[^\p{L}\p{N}.]+/u, "").replace(/\s*[|·•▪]\s*/g, ", ").replace(/(?:\s*[,–—-]\s*){2,}/g, ", ");
     l = l.replace(/\(\s*[,–—/-]*\s*\)/g, " ").replace(/\s+([,;:.)](?:\s|$))/g, "$1").replace(/,(?:\s*,)+/g, ",").replace(/,\s*([.:;])(?=\s|$)/g, "$1");
@@ -228,22 +275,27 @@ export function fitted({ resume, want }: Mine): Mine {
   return mine;
 }
 
+/** Fetch the part that reads PDFs, for someone who seems about to choose a file. */
+export function warmUp() {
+  void import("./pdf.ts").catch(() => {}); // readFile() says so if it can't be had
+}
+
 /** The text of a PDF, Word (.docx) or plain text file. What kind it is comes from what is in it, not from its name. */
 export async function readFile(file: Blob): Promise<string> {
-  if (file.size > MAX_FILE) throw new FileProblem("That file is over 10 MB. Choose a smaller one, or paste the text.");
+  if (file.size > MAX_FILE) throw new FileProblem("That file is over 10 MB. Choose a smaller one.");
   const data = new Uint8Array(await file.arrayBuffer());
   const starts = (...bytes: number[]) => bytes.every((b, i) => data[i] === b);
   let text: string;
   try {
     if (starts(0x25, 0x50, 0x44, 0x46)) text = await (await import("./pdf.ts")).pdfText(data); // loaded only when needed
     else if (starts(0x50, 0x4b)) text = await docxText(data);
-    else if (starts(0xd0, 0xcf) || starts(0x7b, 0x5c, 0x72, 0x74, 0x66)) throw new FileProblem("That is an older Word file. Save it as PDF or .docx, or paste the text.");
+    else if (starts(0xd0, 0xcf) || starts(0x7b, 0x5c, 0x72, 0x74, 0x66)) throw new FileProblem("That is an older Word file. Save it as PDF or .docx and choose that.");
     else text = new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch (e) {
     if (e instanceof FileProblem) throw e;
-    throw new FileProblem("That file couldn't be read. Try a PDF or .docx, or paste the text.");
+    throw new FileProblem("That file couldn't be read. Try a PDF or .docx.");
   }
-  if (text.replace(/\s/g, "").length < 100) throw new FileProblem("There is hardly any text in that file; it may be a picture. Paste the text instead.");
+  if (text.replace(/\s/g, "").length < 100) throw new FileProblem("There is hardly any text in that file; it may be a picture. Try the Word file it was made from, or a PDF saved from it.");
   return text;
 }
 
@@ -298,7 +350,7 @@ async function unzipped(data: Uint8Array, wanted: string): Promise<Uint8Array> {
     }
     at += 46 + name + extra + note;
   }
-  throw new FileProblem("That isn't a Word document. Try a PDF or .docx, or paste the text.");
+  throw new FileProblem("That isn't a Word document. Try a PDF or .docx.");
 }
 
 /** Unpacked data, giving up past MAX_UNPACKED. */

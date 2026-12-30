@@ -5,8 +5,9 @@ own, so they keep going while a long backlog of sources is read, and so do the r
 Every source has its own clock (`sources.next_poll_at`, `poll_every`). Picking a source leases it (pushes
 next_poll_at forward) inside a SKIP LOCKED update, so several poller processes never read the same source at
 once. A failed read is retried a couple of times with backoff; failures in a row push the next read further
-out, and after `disable_after` of them the source is set aside and re-probed weekly. Every read is recorded
-in poll_runs with its counts and an error class (never a response body).
+out, and after `disable_after` of them the source is set aside and re-probed weekly. A read refused because its
+host is paused isn't a failure: it waits for the end of the pause. Every read is recorded in poll_runs with its
+counts and an error class (never a response body).
 """
 
 from __future__ import annotations
@@ -60,6 +61,10 @@ def _quietly(work: Callable, failed, *args):
         return failed
 
 
+# Error classes that say nothing about the source itself: its host is left alone for a while (limits.py).
+HOST_WAITS = ("paused", "challenge")
+
+
 class Skipped(Exception):
     """The source can't be read in this process (its API key isn't set)."""
 
@@ -82,8 +87,12 @@ def set_user_agent(contact: str | None) -> str:
 
 def error_class(e: BaseException) -> str:
     """A short, body-free name for what went wrong (stored in poll_runs and sources.last_error)."""
+    if isinstance(e, limits.Challenged):
+        return "challenge"
     if isinstance(e, limits.HostPaused):
         return "paused"
+    if isinstance(e, http.NoAddress):
+        return "no_address"
     if isinstance(e, http.BlockedURL):
         return "blocked"
     if isinstance(e, httpx.HTTPStatusError):
@@ -205,7 +214,14 @@ class Poller:
                 opts = FeedOptions(queries=(), max_results=s.max_results)
                 if reader is None:
                     return feed.fetch(source["slug"], opts)
-                got = reader(source["slug"], opts)
+                came: list[Listing] = []
+                try:
+                    got = reader(source["slug"], opts, out=came)
+                except limits.HostPaused:  # refused on a later page: the newest postings are in
+                    if not came or not source["backfilled"]:  # (a first read must know which postings are old)
+                        raise
+                    reached_end[0], source["cut"] = False, True
+                    return came
                 reached_end[0] = bool(got.complete)
                 return got.listings
         else:
@@ -219,15 +235,18 @@ class Poller:
                 """Read the list."""
                 return feed.fetch(FeedOptions(max_results=s.max_results))
 
-        pauses = list(s.retry_pauses)
+        pauses, first = list(s.retry_pauses), None
         while True:
             limits.start_read()
             try:
                 listings = [x for x in call() if isinstance(x, Listing)]
                 break
             except Exception as e:
+                if first and isinstance(e, limits.HostPaused):
+                    raise first from e  # the site was held for this read's own first try: that failure is the news
                 if not pauses or not transient(error_class(e)):
                     raise
+                first = first or e
                 self.sleep(pauses.pop(0) * random.uniform(0.8, 1.2))
         complete = (
             source["complete"]
@@ -251,7 +270,7 @@ class Poller:
                 )
             return None
         except Exception as e:  # any failure of one source is recorded, never fatal to the loop
-            return self._failed(source, started, error_class(e))
+            return self._failed(source, started, error_class(e), getattr(e, "left", 0))
         try:
             saved = self._save(source, started, listings, complete)
         except Exception as e:
@@ -271,10 +290,16 @@ class Poller:
                     jitter = source["poll_every"] * random.uniform(0, 0.05)
                     conn.execute(
                         """
-                        UPDATE sources SET last_ok_at = %s, failures = 0, last_error = NULL, enabled = true,
-                          next_poll_at = %s WHERE id = %s
-                        """,
-                        (now, now + source["poll_every"] + jitter, source["id"]),
+                        UPDATE sources SET failures = 0, enabled = true, next_poll_at = %(next)s,
+                          last_ok_at = CASE WHEN %(cut)s THEN last_ok_at ELSE %(now)s END,
+                          last_error = CASE WHEN %(cut)s THEN 'challenge' END WHERE id = %(id)s
+                        """,  # after a read that was cut short, the next still has old postings to find (is_backfill)
+                        {
+                            "next": now + source["poll_every"] + jitter,
+                            "cut": source.get("cut", False),
+                            "now": now,
+                            "id": source["id"],
+                        },
                     )
                     run = {"seen": saved.seen, "new": saved.new, "closed": saved.closed}
                     self._record(conn, source, started, now, True, run, None)
@@ -284,22 +309,29 @@ class Poller:
                     raise
         raise AssertionError("unreachable")
 
-    def _failed(self, source: dict, started: datetime, cls: str) -> dict:
-        """Record a failed read and schedule the next try (backoff; set aside after many failures)."""
+    def _failed(self, source: dict, started: datetime, cls: str, left: float = 0) -> dict:
+        """Record a failed read and schedule the next try: when the host's pause ends, `left` seconds from now, or
+        with backoff (set aside after many failures). A source that met a browser check waits at least its usual time:
+        if only some of a host's boards show it, another asks first and finds the host open."""
         s = self.settings
         now = self.clock()
-        failures = source["failures"] + (0 if cls == "paused" else 1)
+        failures = source["failures"] + (0 if cls in HOST_WAITS else 1)
         enabled = source["enabled"] and failures < s.disable_after
         if failures >= s.disable_after:  # set aside: re-probed weekly, even when the host was only paused
             wait = s.reprobe_every
-        elif cls == "paused":
-            wait = s.min_pause
+        elif cls in HOST_WAITS:
+            wait = timedelta(seconds=left)
+            if cls == "challenge":
+                wait = max(wait, source["poll_every"])
+            wait += s.pause_spread * random.random()
         else:
             wait = min(source["poll_every"] * 2 ** (failures - 1), s.max_backoff)
         with self.pool.connection() as conn:
             conn.execute(
-                "UPDATE sources SET failures = %s, last_error = %s, enabled = %s, next_poll_at = %s WHERE id = %s",
-                (failures, cls, enabled, now + wait, source["id"]),
+                "UPDATE sources SET failures = %s, enabled = %s, next_poll_at = %s, "  # (paused: it wasn't asked)
+                "last_error = CASE WHEN %s = 'paused' AND last_error = 'challenge' THEN last_error ELSE %s END "
+                "WHERE id = %s",
+                (failures, enabled, now + wait, cls, cls, source["id"]),
             )
             self._record(conn, source, started, now, False, {}, cls)
         log.info("read of %s/%s failed: %s", source["name"], source["slug"], cls)
@@ -368,7 +400,12 @@ class Poller:
             self._matched_at = now if done < self.settings.match_batch else None
             if done == self.settings.match_batch:
                 return done  # every job gets its words before the slow part: the website waits for them
-        return done + (matching.read(self.pool, reader, self.settings.read_batch) if reader else 0)
+        if reader is None:
+            return done
+        titles = matching.read_titles(self.pool, reader, self.settings.title_batch)
+        if titles == self.settings.title_batch:
+            return done + titles  # they are quick and say the most, so all of them come before the postings
+        return done + titles + matching.read(self.pool, reader, self.settings.read_batch)
 
     def _match_loop(self, stop: threading.Event) -> None:
         """Keep the matching rows up to date until told to stop. The model needs a lot of the processor, so this has a
@@ -403,7 +440,11 @@ class Poller:
             results = list(ex.map(lambda j: _quietly(checks.check_one, "unknown", self.pool, j, now), jobs))
         with self.pool.connection() as conn:
             scoping.forget(conn, now)
-        return {"checked": len(results), "closed": results.count("closed"), "stale": checks.close_stale(self.pool, now)}
+        return {
+            "checked": len(results) - results.count("later"),
+            "closed": results.count("closed"),
+            "stale": checks.close_stale(self.pool, now),
+        }
 
     def refresh_words(self, force: bool = False) -> bool:
         """Rebuild the search word list (appa.search.refresh_words), at most every `words_every`."""

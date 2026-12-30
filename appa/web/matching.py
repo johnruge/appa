@@ -1,9 +1,9 @@
 """POST /api/match: the public jobs that fit a résumé, best first, under the same filters as /api/jobs.
 
 The body is {"resume": text, "want": text}, either may be empty. The page takes out what looks like the name, contact
-details, schools and dates before sending it. Here the text is used to work out the list and dropped: it is never written
-to the database, a file or a log. What was worked out from it (its separate words and how often each is used, the model's
-numbers, the list of jobs) stays in memory for at most 5 minutes under a hash of the text, so that the next page of the
+details, schools and dates before sending it. Here the text is used to work out the list and dropped: it is never
+written to the database, a file or a log. What was worked out from it (its separate words and how often each is used,
+the model's numbers, the list of jobs) stays in memory for at most 5 minutes under a hash of the text, so that the next page of the
 list is quick.
 
 Every public job's match row is kept in memory, brought up to date every REFRESH seconds. Which jobs may be shown is
@@ -26,7 +26,7 @@ import numpy as np
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from appa.match import board, model
+from appa.match import board, model, wish, words
 from appa.search import BadQuery, Query, engine
 from appa.store import db
 from appa.web import replies
@@ -44,8 +44,11 @@ RECENT = 240  # seconds a list is remembered; it is gone at the next REFRESH aft
 MOSTLY = 0.8  # matching starts once this share of the open jobs is loaded
 WAITING = 8  # matches that may wait for their turn; one runs at a time, as there is one processor core
 
+_LEVELS = list(board.SUITS)
+_SUITS = np.array([0.0, *board.SUITS.values()])
+
 _CHANGED = """
-    SELECT job_id, kin, terms, counts, vec, changed_at FROM job_match
+    SELECT job_id, kin, terms, counts, vec, title_vec, changed_at FROM job_match
     WHERE (changed_at, job_id) > (%s, %s) ORDER BY changed_at, job_id LIMIT %s
 """
 
@@ -97,7 +100,9 @@ class Keeper:
                 rows = conn.execute(_CHANGED, (when, job_id, CHUNK)).fetchall()
             if rows:
                 when, job_id = rows[-1]["changed_at"], rows[-1]["job_id"]
-                self.board.put([board.Row(r["job_id"], r["kin"], r["terms"], r["counts"], r["vec"]) for r in rows])
+                self.board.put(
+                    [board.Row(r["job_id"], r["kin"], r["terms"], r["counts"], r["vec"], r["title_vec"]) for r in rows]
+                )
             if len(rows) < CHUNK:
                 break
         self._last = max(self._last, when)
@@ -182,15 +187,14 @@ def read_body(raw: bytes) -> tuple[str, str]:
         raise BadQuery(f"resume must be at most {MAX_RESUME:,} characters")
     if len(want) > MAX_WANT:
         raise BadQuery(f"want must be at most {MAX_WANT} characters")
-    if not board.words.asked(resume) and not board.wants(want):
+    if not words.asked(resume) and not wish.read(want):
         raise BadQuery("add your résumé, or say what kind of job you want")
     return resume, want
 
 
 async def answer(request: Request, read_query: Callable[[], Query]):
     """The reply to one request (read_query checks its filters): one page of the jobs that fit, best first, as
-    {jobs, reading, total_estimate}. Each job also has `why` (the person's own words that its posting has) and `copies`
-    (the same posting in other places)."""
+    {jobs, reading, total_estimate}. Each job also has `copies` (the same posting in other places)."""
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         return replies.error(415, "not_json", "Send JSON.")
     raw = bytearray()
@@ -220,21 +224,22 @@ def _answer(read_query: Callable[[], Query], raw: bytes):
 def _page(query: Query, resume: str, want: str) -> dict:
     """The page of jobs that `query` asks for, for this person."""
     with db.connect() as conn:
-        raw, reading = engine.matching_ids(conn, query)
+        raw, levels, reading = engine.matching_ids(conn, query, _LEVELS)
     allowed = _numbers(raw)
-    person = _hash(resume, want)
-    key = _hash(person.hex(), hashlib.sha256(raw or b"").hexdigest())
+    suits = _SUITS[np.frombuffer(levels or b"", dtype=">i2").astype(np.int64)]
+    key = _hash(resume, want, hashlib.sha256((raw or b"") + (levels or b"")).hexdigest())
     fits = _lists.get(key)
     if fits is None:
         with _turn:
-            asked = _people.get(person)
-            if asked is None:
-                asked = board.ask(resume, want, keeper.model)
-                _people.put(person, asked)
-            fits = keeper.board.match(asked, allowed)
+            who = _hash(resume)  # without the wish, so that changing it doesn't mean reading the résumé again
+            person = _people.get(who)
+            if person is None:
+                person = board.person(resume, keeper.model)
+                _people.put(who, person)
+            fits = keeper.board.match(board.wishing(person, want, keeper.model), allowed, suits)
         _lists.put(key, fits)
     here = fits[(query.page - 1) * query.limit : query.page * query.limit]
     with db.connect() as conn:
         rows = {j["id"]: j for j in engine.by_ids(conn, [f.job_id for f in here])}
-    jobs = [{**rows[f.job_id], "why": f.why, "copies": f.copies} for f in here if f.job_id in rows]
+    jobs = [{**rows[f.job_id], "copies": f.copies} for f in here if f.job_id in rows]
     return {"jobs": jobs, "next_cursor": None, "reading": asdict(reading), "total_estimate": len(fits)}

@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 
 import httpx
 from psycopg_pool import ConnectionPool
 
-from appa.poller import publish
+from appa.poller import limits, publish
 from appa.poller.config import Settings
 from appa.sources import http
 
@@ -28,13 +29,14 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
     so two poller processes never check the same link (a check that never finishes is retried next week)."""
     with pool.connection() as conn:
         return conn.execute(
-            """
+            f"""
             WITH picked AS (
               SELECT j.id FROM jobs j
               WHERE j.closed_at IS NULL AND coalesce(j.last_checked_at, j.first_seen_at) <= %(due)s
                 AND (j.last_seen_at <= %(due)s OR NOT EXISTS (
                   SELECT 1 FROM job_sightings js JOIN sources s ON s.id = js.source_id
                   WHERE js.job_id = j.id AND s.complete))
+                AND NOT {limits.closed_sql(limits.pace_key_sql("j.url"))}
               ORDER BY coalesce(j.last_checked_at, j.first_seen_at)
               LIMIT %(limit)s FOR UPDATE SKIP LOCKED)
             UPDATE jobs j SET last_checked_at = %(now)s FROM picked WHERE j.id = picked.id
@@ -45,20 +47,32 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
 
 
 def status(url: str) -> int | None:
-    """The HTTP status of fetching the link (after redirects); None when there was no answer."""
+    """The HTTP status of fetching the link (after redirects); None when there was no answer. Raises HostPaused when
+    the link's own host is left alone just now, so that it wasn't asked."""
     try:
         http.get_text(url)
         return 200
     except httpx.HTTPStatusError as e:
         return e.response.status_code
+    except limits.HostPaused as e:
+        if e.host == limits.pace_key(urlparse(url).hostname or ""):
+            raise
+        return None  # it was asked, and showed a browser check or sent us on to a host that is paused
     except Exception as e:  # blocked, timed out, unreachable: unknown, not gone
         log.info("check of job link failed: %s", type(e).__name__)
         return None
 
 
 def check_one(pool: ConnectionPool, job: dict, now: datetime) -> str:
-    """Check one job's link; returns 'closed', 'open' or 'unknown'."""
-    code = None if publish.is_aggregator(job["url"]) else status(job["url"])
+    """Check one job's link; returns 'closed', 'open' or 'unknown', or 'later' when its host is left alone just now."""
+    try:
+        code = None if publish.is_aggregator(job["url"]) else status(job["url"])
+    except limits.HostPaused:
+        with pool.connection() as conn:
+            conn.execute(  # not checked: due again as soon as its host is open (due() waits for that)
+                "UPDATE jobs SET last_checked_at = NULL WHERE id = %s", (job["id"],)
+            )
+        return "later"
     result = "closed" if code in GONE else "open" if code and code < 400 else "unknown"
     with pool.connection() as conn:
         if result == "closed":

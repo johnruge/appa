@@ -27,7 +27,7 @@ FILES = {
     "model_quantized.onnx_data": "e77ea96a124230e23e5bac8e26c3ffe5410154973d8635673fa0220b06c13f8b",
 }
 DIM = 256  # the model gives 768 numbers and was trained so that the first 256 do nearly as well
-JOB_TOKENS, ASK_TOKENS = 256, 512
+JOB_TOKENS, ASK_TOKENS, TITLE_TOKENS = 256, 256, 64
 ASK = "Represent this sentence for searching relevant passages: "  # what the model expects before a question
 BATCH = 8
 FOLDER = Path(__file__).resolve().parents[2] / "data" / "model"
@@ -144,13 +144,13 @@ class Model:
             out = self._session.run(["sentence_embedding"], {k: v for k, v in feed.items() if k in self._inputs})[0]
         return unit(out[:, :DIM].astype(np.float32))
 
-    def jobs(self, texts: list[str]) -> list[bytes]:
-        """Each posting's numbers as DIM signed bytes, for storing."""
+    def jobs(self, texts: list[str], most: int = JOB_TOKENS) -> list[bytes]:
+        """The numbers of each text about a job (a posting, or a title) as DIM signed bytes, for storing."""
         out: list[bytes] = [b""] * len(texts)
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]))  # texts of a length together: less padding
         for at in range(0, len(order), BATCH):
             batch = order[at : at + BATCH]
-            v = self._run([texts[i] for i in batch], JOB_TOKENS)
+            v = self._run([texts[i] for i in batch], most)
             whole = np.round(v * 127 / np.abs(v).max(axis=1, keepdims=True)).astype(np.int8)
             for i, row in zip(batch, whole, strict=True):
                 out[i] = row.tobytes()

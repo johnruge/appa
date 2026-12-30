@@ -41,6 +41,7 @@ services:
       edge: {}
       front: { ipv4_address: 172.31.240.10 }
     mem_limit: 256m
+    cpu_shares: 4096
     depends_on:
       web: { condition: service_healthy }
 
@@ -55,10 +56,18 @@ services:
       WEB_PORT: "8000"
       # X-Forwarded-For is believed only from Caddy's address.
       TRUSTED_PROXY: "172.31.240.10"
+      # Hand memory back as soon as it is free. Without these the process grew by a third in a day of new rows.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
     networks:
       front: { ipv4_address: 172.31.240.20 }
       data: {}
     mem_limit: 512m
+    # The same number: none of it may go to disk. The jobs to match with are in memory, and after a quiet spell most of
+    # them had been moved out: the first person to match waited while they were read back.
+    memswap_limit: 512m
+    cpu_shares: 4096 # someone is waiting: before the database, which also works for the poller
     stop_grace_period: 15s
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://172.31.240.20:8000/health', timeout=3)"]
@@ -88,7 +97,9 @@ services:
       THEMUSE_API_KEY: "${THEMUSE_API_KEY:-}"
     networks: [data, egress]
     mem_limit: 1g
-    cpu_shares: 512 # half the usual: while the language model reads new jobs, visitors come first
+    # The model reading new jobs would use the whole processor. It gets what visitors leave: a tenth of the database's
+    # share when both are busy, and a fortieth of the website's.
+    cpu_shares: 100
     stop_grace_period: 30s
     depends_on:
       seed: { condition: service_completed_successfully }
@@ -150,6 +161,7 @@ services:
     # No ports: only services on the internal `data` network can reach it.
     networks: [data]
     mem_limit: 1g
+    memswap_limit: 1g # none on disk, as for web; the poller's memory is what makes room
     shm_size: 256m
     logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
     healthcheck:

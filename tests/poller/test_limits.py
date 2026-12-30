@@ -1,14 +1,25 @@
-"""Politeness: turns per host shared through fetch_limits, pauses after 429/403."""
+"""Politeness: turns per host shared through fetch_limits, pauses after 429/403 and browser checks."""
 
+import dataclasses
+import json
+import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import httpx
 import pytest
-from pollhelp import add_board, gh, read
+from pollhelp import add_board, add_list, gh, read
 
-from appa.poller import limits
+from appa import feeds
+from appa.feeds import Listing
+from appa.poller import checks, describe, limits
 from appa.poller.config import Settings
 from appa.sources import http
+from appa.sources.http import check_url
+
+CHECK = {"cf-mitigated": "challenge"}  # comes with Cloudflare's "enable JavaScript" page
 
 
 def _row(pg, host):
@@ -21,6 +32,23 @@ def _row(pg, host):
             "extract(epoch FROM paused_until) - extract(epoch FROM now()) AS paused_for "
             "FROM fetch_limits WHERE host = %s",
             (host,),
+        ).fetchone()
+
+
+def _end_pause(pg, host, hours_ago=0):
+    """Make the host's pause end now, or some hours ago."""
+    with pg.connect() as c:
+        c.execute(
+            "UPDATE fetch_limits SET paused_until = now() - make_interval(hours => %s) WHERE host = %s",
+            (hours_ago, host),
+        )
+
+
+def _source(pg, sid):
+    """What the poller keeps about a source's failures, and when it reads it next."""
+    with pg.connect() as c:
+        return c.execute(
+            "SELECT failures, enabled, last_error, next_poll_at FROM sources WHERE id = %s", (sid,)
         ).fetchone()
 
 
@@ -144,3 +172,280 @@ def test_one_bare_403_does_not_pause_but_a_second_in_the_same_read_does(poller, 
         with pytest.raises(httpx.HTTPStatusError):
             http.get_json("https://co.fake.example/api/old")
     assert float(_row(pg, "co.fake.example")["paused_for"]) >= 590
+
+
+@pytest.mark.parametrize(
+    "status, headers",
+    [(429, CHECK), (403, CHECK), (202, {"x-amzn-waf-action": "challenge"}), (405, {"x-amzn-waf-action": "captcha"})],
+)
+def test_each_browser_check_in_a_row_pauses_the_host_for_longer(poller, pg, web, status, headers):
+    def ask() -> int:
+        """Ask while the site shows its check; returns how many minutes the host is paused for."""
+        web.routes["https://x.example/"] = httpx.Response(status, headers=headers)
+        with pytest.raises(httpx.HTTPError):
+            http.get_json("https://x.example/jobs")
+        minutes = round(float(_row(pg, "x.example")["paused_for"]) / 60)
+        _end_pause(pg, "x.example")
+        return minutes
+
+    assert [ask() for _ in range(10)] == [10, 20, 40, 80, 160, 320, 640, 1280, 24 * 60, 24 * 60]
+    web.routes["https://x.example/"] = 200
+    http.get_json("https://x.example/jobs")
+    http.get_json("https://x.example/jobs")  # open again, for everyone
+    assert ask() == 10
+
+
+def test_workers_who_meet_a_check_together_count_it_once_and_then_send_one_request(poller, pg, web):
+    asked, together = [], threading.Barrier(4)
+
+    def site(request):
+        """Show a check: at first once four requests are out, then after a moment in which others could ask."""
+        asked.append(request)
+        if len(asked) <= 4:
+            together.wait(5)
+        else:
+            time.sleep(0.2)
+        return httpx.Response(429, headers=CHECK)
+
+    def all_ask() -> int:
+        """Four workers ask at once; returns how many minutes the site is then paused for."""
+        with ThreadPoolExecutor(4) as ex:
+            answers = [ex.submit(http.get_json, f"https://x.example/{n}") for n in range(4)]
+        assert all(isinstance(a.exception(), httpx.HTTPError) for a in answers)
+        return round(float(_row(pg, "x.example")["paused_for"]) / 60)
+
+    poller.transport.inner = httpx.MockTransport(site)
+    assert all_ask() == 10 and len(asked) == 4
+    _end_pause(pg, "x.example")
+    assert all_ask() == 20 and len(asked) == 5
+
+
+def test_a_turn_booked_before_a_pause_is_not_used(poller, pg, web):
+    web.routes["https://x.example/"] = 200
+    poller.settings.default_gap = 30
+    http.get_json("https://x.example/1")
+    poller.limiter.sleep = lambda s: poller.limiter.pause("x.example")  # it is paused while the next one waits
+    with pytest.raises(limits.HostPaused):
+        http.get_json("https://x.example/2")
+    assert web.calls == ["https://x.example/1"]
+
+
+def test_a_board_waits_for_the_end_of_its_sites_pause_and_never_counts_as_failing(poller, pg, web, board, clock):
+    web.routes["https://api.fake.example/"] = httpx.Response(403, headers=CHECK)
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://api.fake.example/boards/acme")
+    for _ in range(poller.settings.disable_after):
+        _end_pause(pg, "api.fake.example")
+        assert read(poller, sid)["error"] == "challenge"
+    asked = len(web.calls)
+    assert read(poller, sid)["error"] == "paused" and len(web.calls) == asked
+    src = _source(pg, sid)
+    assert src["enabled"] and src["failures"] == 0
+    wait, day = src["next_poll_at"] - clock.now, timedelta(days=1)
+    assert day - timedelta(minutes=1) < wait <= day + poller.settings.pause_spread
+    assert src["last_error"] == "challenge"  # its own last answer
+
+
+def test_one_board_that_always_shows_the_check_does_not_close_its_server_for_the_others(poller, pg, web, board, clock):
+    web.routes["https://api.fake.example/boards/bad"] = httpx.Response(429, headers=CHECK)
+    web.routes["https://api.fake.example/boards/good"] = 200
+    bad, good = add_board(pg, slug="bad"), add_board(pg, slug="good")
+    board.jobs["bad"] = lambda: http.get_json("https://api.fake.example/boards/bad")
+    board.jobs["good"] = lambda: http.get_json("https://api.fake.example/boards/good") and []
+    assert read(poller, bad)["error"] == "challenge"
+    assert read(poller, good)["error"] == "paused"
+    ends = clock.now + timedelta(minutes=10)
+    assert _source(pg, good)["next_poll_at"] < ends + poller.settings.pause_spread
+    assert _source(pg, bad)["next_poll_at"] > clock.now + timedelta(hours=5)  # so the good one asks first...
+    _end_pause(pg, "api.fake.example")
+    assert read(poller, good)["ok"] and not limits.Limiter(poller.pool, poller.settings).paused("api.fake.example")
+    assert read(poller, bad)["error"] == "challenge"  # ...and this counts as a first check again
+    assert round(float(_row(pg, "api.fake.example")["paused_for"]) / 60) == 10
+
+
+def test_a_site_that_showed_a_check_and_then_stops_answering_counts_as_failing(poller, pg, web, board):
+    def gone(request):
+        raise httpx.ConnectError("no answer")
+
+    web.routes["https://api.fake.example/"] = httpx.Response(403, headers=CHECK)
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://api.fake.example/boards/acme")
+    assert read(poller, sid)["error"] == "challenge"
+    _end_pause(pg, "api.fake.example")
+    poller.settings.retry_pauses = (2.0, 8.0)
+    poller.transport.inner = httpx.MockTransport(gone)
+    assert read(poller, sid)["error"] == "network" and _source(pg, sid)["failures"] == 1
+
+
+def test_a_check_lasts_as_long_as_the_site_asks_and_a_redirect_ends_it(poller, pg, web):
+    web.routes["https://x.example/"] = httpx.Response(429, headers=CHECK | {"retry-after": "7200"})
+    with pytest.raises(limits.Challenged):
+        http.get_json("https://x.example/jobs")
+    assert round(float(_row(pg, "x.example")["paused_for"]) / 60) == 120
+    _end_pause(pg, "x.example")
+    web.routes["https://x.example/"] = httpx.Response(302, headers={"location": "https://y.example/jobs"})
+    web.routes["https://y.example/"] = 200
+    http.get_json("https://x.example/jobs")
+    web.routes["https://x.example/"] = httpx.Response(429, headers=CHECK)
+    with pytest.raises(limits.Challenged):
+        http.get_json("https://x.example/jobs")
+    assert round(float(_row(pg, "x.example")["paused_for"]) / 60) == 10
+
+
+def test_a_job_is_not_given_up_because_its_site_shows_a_check(poller, pg, web, board, clock, monkeypatch):
+    web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(403, headers=CHECK)
+    ask = dataclasses.replace(board.feed, describe=lambda listing: http.get_text(listing.url)[0])
+    monkeypatch.setitem(feeds.BOARDS, "fakeats", ask)
+    sid = add_board(pg)
+    board.jobs["acme"] = [gh(1)]
+    read(poller, sid)
+    for n in range(poller.settings.describe_tries):
+        assert poller.describe_queue() == 0 and len(web.calls) == n + 1
+        clock.advance(hours=7)
+        assert poller.describe_queue() == 0 and len(web.calls) == n + 1
+        _end_pause(pg, "job-boards.greenhouse.io", hours_ago=2)
+    web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(200, text="Entry-level role.")
+    assert poller.describe_queue() == 1
+
+
+def test_after_two_checks_boards_ask_before_pages_and_the_pages_of_a_refused_board_come_last(
+    poller, pg, web, board, clock
+):
+    server = "https://{}.wd9.myworkdayjobs.com/"
+    ids = {}
+
+    def jobs_of(slug):
+        """The board's one posting, after asking its site."""
+        http.get_json(server.format(slug) + "jobs")
+        url = server.format(slug) + "job/1"
+        return [Listing(company=slug, title="Analyst", url=url, ats="workday", ats_job_id=slug, location="Austin, TX")]
+
+    for slug in ("shut", "open"):
+        web.routes[server.format(slug)] = 200
+        ids[slug] = add_board(pg, slug=slug)
+        board.jobs[slug] = lambda slug=slug: jobs_of(slug)
+        assert read(poller, ids[slug])["ok"]
+
+    def due() -> list[str]:
+        """The boards whose pages may be asked for now, in order."""
+        found = describe.due(poller.pool, poller.settings, clock.now)
+        clock.advance(hours=1)  # past the lease, so that the next look finds them again
+        return [j["company"] for j in found]
+
+    host, soon = "wd9.myworkdayjobs.com", dataclasses.replace(poller.settings, check_every=timedelta(0))
+    assert sorted(due()) == ["open", "shut"]
+    web.routes[server.format("shut")] = httpx.Response(429, headers=CHECK)
+    assert read(poller, ids["shut"])["error"] == "challenge"
+    assert due() == [] == checks.due(poller.pool, soon, clock.now)
+    _end_pause(pg, host)
+    assert due() == ["open", "shut"]  # one check may be chance
+    assert read(poller, ids["shut"])["error"] == "challenge"
+    _end_pause(pg, host)
+    assert due() == [] == checks.due(poller.pool, soon, clock.now)
+    _end_pause(pg, host, hours_ago=2)  # no board was let in
+    assert due() == ["open", "shut"]
+    _end_pause(pg, host)
+    assert read(poller, ids["open"])["ok"]
+    assert due() == ["open", "shut"]
+
+
+def test_a_link_that_was_not_asked_because_its_site_shows_checks_is_due_again(poller, pg, web, lst, clock):
+    sid = add_list(pg)
+    lst.rows = [gh(1), gh(2), gh(3)]
+    read(poller, sid)
+    clock.advance(days=8)
+    asked = []
+
+    def site(request):
+        """The site shows its check to the first request; the others are held back."""
+        asked.append(request)
+        return httpx.Response(403, headers=CHECK)
+
+    poller.transport.inner = httpx.MockTransport(site)
+    poller.settings.workers = 1
+    assert poller.check_links()["checked"] == 1 == len(asked)
+    assert poller.check_links()["checked"] == 0  # they wait for the site
+    poller.transport.inner = httpx.MockTransport(lambda request: httpx.Response(200, text="Analyst"))
+    _end_pause(pg, "job-boards.greenhouse.io")
+    assert poller.check_links()["checked"] == 2
+
+
+def test_a_link_that_leads_to_a_paused_site_is_not_asked_again_in_each_round(poller, pg, lst, clock):
+    sid = add_list(pg)
+    lst.rows = [gh(1)]
+    read(poller, sid)
+    clock.advance(days=8)
+    poller.limiter.pause("moved.example")
+    asked = []
+
+    def site(request):
+        """The link sends us on to another site."""
+        asked.append(request)
+        return httpx.Response(302, headers={"location": "https://moved.example/1"})
+
+    poller.transport.inner = httpx.MockTransport(site)
+    for _ in range(3):
+        poller.check_links()
+    assert len(asked) == 1
+
+
+def test_a_later_page_that_is_refused_does_not_lose_the_first_ones(poller, pg, clock, monkeypatch):
+    from appa.feeds.boards import workday
+
+    monkeypatch.setattr(workday.time, "sleep", lambda s: None)
+    let_in = [9]  # how many more requests the site answers
+    posted = {n: f"Posted {n // 20 * 5 + 2} Days Ago" for n in range(60)}
+
+    def site(request):
+        """A board of three pages, newest first."""
+        let_in[0] -= 1
+        if let_in[0] < 0:
+            return httpx.Response(429, headers=CHECK)
+        first = json.loads(request.content)["offset"]
+        rows = [
+            {"title": f"Analyst {n}", "externalPath": f"/job/Austin/A_{n}", "postedOn": posted[n]}
+            for n in posted if first <= n < first + 20
+        ]  # fmt: skip
+        return httpx.Response(200, json={"total": 60, "jobPostings": rows})
+
+    poller.transport.inner = httpx.MockTransport(site)
+    sid = add_board(pg, slug="acme:wd9:Jobs", ats="workday")
+
+    def again(answers: int) -> dict:
+        """One read, with this many answers from the site (the first only gives the board's countries)."""
+        let_in[0] = answers
+        _end_pause(pg, "wd9.myworkdayjobs.com")
+        return read(poller, sid)
+
+    assert again(2)["error"] == "challenge"  # a first read has to know which postings are old
+    assert again(4)["seen"] == 60
+    clock.advance(days=3)
+    got = again(2)
+    assert got["ok"] and got["seen"] == 20 and got["closed"] == 0
+    assert _row(pg, "wd9.myworkdayjobs.com")["paused_for"] > 500  # and the server is left alone all the same
+    with pg.connect() as c:
+        src = c.execute("SELECT last_count, last_error, last_ok_at FROM sources WHERE id = %s", (sid,)).fetchone()
+    assert src["last_count"] == 60 and src["last_error"] == "challenge"
+    assert src["last_ok_at"] == clock.now - timedelta(
+        days=3
+    )  # so what a later read finds has its own date, not today's
+
+
+def test_a_host_name_that_does_not_exist_has_an_error_of_its_own(poller, pg, board, clock, monkeypatch):
+    real = socket.getaddrinfo
+
+    def resolve(host, *args, **kw):
+        """DNS, where gone.example doesn't exist."""
+        if host == "gone.example":
+            raise socket.gaierror(socket.EAI_NONAME, "not known")
+        return real(host, *args, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(http, "check_url", check_url)  # the real one, which the `web` fixture replaced
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://gone.example/boards/acme")
+    assert read(poller, sid)["error"] == "no_address"
+    src = _source(pg, sid)
+    assert src["failures"] == 1 and src["next_poll_at"] == clock.now + timedelta(hours=6)
+    with pytest.raises(http.BlockedURL):  # and still never fetched
+        http.check_url("https://gone.example/")

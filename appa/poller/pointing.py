@@ -18,13 +18,26 @@ _SAVE = """
       SET duties = EXCLUDED.duties, asks = EXCLUDED.asks, more = EXCLUDED.more, hash = EXCLUDED.hash,
           version = EXCLUDED.version
 """
+# The jobs that are still there, kept from being deleted until their rows are in. One that a read is saving or deleting
+# right now is left for the next pass: waiting for it here could end in a deadlock.
+_STILL_THERE = "SELECT id FROM jobs WHERE id = ANY(%s) FOR KEY SHARE SKIP LOCKED"
+
+
+def still_there(conn: Connection, ids: list[int]) -> set[int]:
+    """Which of these jobs exist, held until the transaction ends, so that rows about them can be written."""
+    return {r["id"] for r in conn.execute(_STILL_THERE, (ids,))}
 
 
 def fill(conn: Connection, limit: int) -> int:
-    """Pick the points of up to `limit` open public jobs that need it, new-grad and entry jobs first; returns how many.
+    """Pick the points of up to `limit` open public jobs that need it, new-grad and entry jobs first; returns how many
+    it looked at (one that another thread deletes meanwhile gets no row).
     A posting with no clear sections is saved with none, so it isn't picked again."""
     rows = conn.execute(_DUE, (points.VERSION, limit)).fetchall()
     found = [(r["job_id"], points.points(r["text"]), r["hash"]) for r in rows]
+    there = still_there(conn, [i for i, _, _ in found])
     with conn.cursor() as cur:
-        cur.executemany(_SAVE, [(i, list(p.duties), list(p.asks), p.more, h, points.VERSION) for i, p, h in found])
+        cur.executemany(
+            _SAVE,
+            [(i, list(p.duties), list(p.asks), p.more, h, points.VERSION) for i, p, h in found if i in there],
+        )
     return len(rows)

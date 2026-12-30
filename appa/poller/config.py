@@ -67,9 +67,15 @@ class Settings:
     host_gaps: tuple[tuple[str, float], ...] = HOST_GAPS
     min_pause: timedelta = timedelta(minutes=10)  # after a 429 or 403 from a host
     max_pause: timedelta = timedelta(hours=6)  # a Retry-After longer than this is cut to this
+    challenge_most: timedelta = timedelta(days=1)  # a browser check: min_pause, doubled for each in a row, up to this
+    challenge_try: timedelta = timedelta(minutes=3)  # then one request may be out at a time, for at most this long
+    pause_spread: timedelta = timedelta(minutes=5)  # a paused host's sources come back over this long, not at once
     describe_batch: int = 100  # posting texts fetched per pass of the queue
-    describe_per_host: int = 5  # of those, at most this many from one host, so a slow host doesn't hold up the rest
-    describe_tries: int = 4  # attempts before a job's text is given up on
+    # Of those, at most this many from one host, so a slow host doesn't hold up the rest. At Workday's gap of 2 seconds
+    # 15 make a pass last about half a minute, and the points and re-tag queues wait that long for their next turn.
+    describe_per_host: int = 15
+    describe_tries: int = 4  # attempts before a job's text is given up on...
+    describe_again: timedelta = timedelta(days=7)  # ...and a job that only waits for it is then asked for this often
     check_batch: int = 50  # direct link checks per round
     check_every: timedelta = timedelta(days=7)
     retag_batch: int = 500
@@ -79,6 +85,7 @@ class Settings:
     match_batch: int = 1000  # jobs whose words are written for résumé matching per pass (under a second)
     match_rest: timedelta = timedelta(minutes=1)  # once every job has its row, look for new ones this often
     match_sweep: timedelta = timedelta(hours=1)  # rows of closed jobs are removed this often
+    title_batch: int = 256  # titles the language model reads per pass (about 2 seconds)
     read_batch: int = 32  # jobs the language model reads per pass (about 3 seconds on the server)
     words_every: timedelta = timedelta(minutes=10)  # appa.search.refresh_words at most this often
     idle_sleep: float = 30.0  # seconds the loop sleeps when nothing is due

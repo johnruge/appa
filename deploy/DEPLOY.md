@@ -193,7 +193,9 @@ All go in `.env`, then `docker compose up -d`:
   `https://your-domain/` works, then turn the proxy back on.
 - **Every `docker compose` command fails with "set CRAWLER_CONTACT":** add it to `.env`.
 - **The board stays empty:** `docker compose logs seed` should say how many boards were added, and
-  `docker compose logs poller` shows each read. Reads fail with `blocked` when the server can't reach the
-  internet.
+  `docker compose logs poller` shows each read. Reads fail with `no_address` when the server can't reach the
+  internet (one board alone: its host name no longer exists).
+- **Reads fail with `challenge` or `paused`:** the site shows a browser check, or asked for fewer requests. The
+  poller leaves it alone for a while and tries again by itself (docs/JOB-SOURCES.md).
 - **"password authentication failed" after re-running setup.sh:** the passwords in `.env` no longer
   match the database. Put back your saved `.env`.

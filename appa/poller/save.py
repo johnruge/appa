@@ -10,6 +10,7 @@ The rules (docs/board-spec.md, "Dropped, reposted and closed"):
   and an existing copy gets no sighting, so complete reads close it. Jobs with no date are kept.
 - A listing that isn't a U.S. job for people starting out is never saved (appa/poller/scoping.py), and a saved
   job that turns out not to be one is deleted.
+- A job is shown only once its own text is read and its country is settled (refresh_public).
 - A new job with the same company, title and location as one closed in the last 30 days is a repost.
 - A complete read (a board that answered every request, under its row cap) that lacks a job marks it
   missing; missing from 2 complete reads at least 24 h apart closes it. A read with under half the last
@@ -193,6 +194,10 @@ def save_job(
             "SELECT hints FROM job_sightings WHERE job_id = %s AND source_id = %s", (job_id, source["id"])
         ).fetchone()
         retag = retag or old is None or (old["hints"] or {}) != (x.hints or {})  # new or changed labels
+        if old is None and source["kind"] == "board":  # it may get the text that the lists with this job couldn't
+            conn.execute(
+                "UPDATE jobs SET describe_tries = 0, describe_after = NULL WHERE id = %s AND NOT has_text", (job_id,)
+            )
     conn.execute(
         """
         INSERT INTO job_sightings (job_id, source_id, url, hints, digest, first_seen_at, last_seen_at)
@@ -212,8 +217,9 @@ def save_job(
 
 
 def refresh_public(conn: Connection, job_id: int) -> bool:
-    """Recompute whether the job may be shown (publish.py), and isn't held back until its country is known, and
-    store it; returns the answer."""
+    """Recompute whether the job is shown and store it; returns the answer. A job that may be shown (publish.py) is
+    `public` once its own text is read and its country is settled. Until then it is `waiting`: hidden, and first in
+    the describe queue."""
     rows = conn.execute(
         """
         SELECT s.public_use, s.kind, s.name, js.url FROM job_sightings js JOIN sources s ON s.id = js.source_id
@@ -221,17 +227,21 @@ def refresh_public(conn: Connection, job_id: int) -> bool:
         """,
         (job_id,),
     ).fetchall()
-    job = conn.execute("SELECT url, country_check FROM jobs WHERE id = %s", (job_id,)).fetchone()
+    job = conn.execute("SELECT url, has_text, country_check FROM jobs WHERE id = %s", (job_id,)).fetchone()
     if not job:
         return False
     sightings = [(r["public_use"], r["url"], r["name"] if r["kind"] == "board" else None) for r in rows]
-    public = (
-        job["country_check"] != "hold"
-        and publish.showable(sightings)
+    may_show = (
+        publish.showable(sightings)
         and not publish.is_aggregator(job["url"])
         and not publish.internal_workday(job["url"])
     )
-    conn.execute("UPDATE jobs SET public = %s WHERE id = %s AND public <> %s", (public, job_id, public))
+    is_read = job["has_text"] and job["country_check"] == "ok"
+    public, waiting = may_show and is_read, may_show and not is_read
+    conn.execute(
+        "UPDATE jobs SET public = %s, waiting = %s WHERE id = %s AND (public, waiting) <> (%s, %s)",
+        (public, waiting, job_id, public, waiting),
+    )
     return public
 
 
@@ -282,7 +292,8 @@ def save_read(
         _, inserted = save_job(conn, source, x, now, out.backfill, settings, again.get(x.key))
         out.new += inserted
     last, low_reads = source["last_count"], 0
-    if last and out.seen < last / 2 and source["complete"] and not complete:
+    cut_short = bool(last and out.seen < last and source["complete"] and not complete)
+    if cut_short and out.seen < last / 2:
         # A read cut short (an error, a page cap) says nothing about the board's real size: it neither counts
         # toward the new normal nor replaces the usual count.
         out.low, low_reads = True, source["low_reads"]
@@ -298,6 +309,6 @@ def save_read(
         out.discovered = sources.add_boards(conn, sources.discovered(rows), settings)
     conn.execute(
         "UPDATE sources SET last_count = %s, low_reads = %s, backfilled = true WHERE id = %s",
-        (last if out.low else out.seen, low_reads, source["id"]),
+        (last if out.low or cut_short else out.seen, low_reads, source["id"]),
     )
     return out

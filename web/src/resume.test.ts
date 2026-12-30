@@ -104,11 +104,6 @@ describe("clean", () => {
     expect(clean(`Maria Quill\nmquill@example.com\nSKILLS\nSQL\nA\nB\nC\nD\n${line}`)).toBe(`SKILLS\nSQL\nA\nB\nC\nD${left && `\n${left}`}`);
   });
 
-  it("takes no first line for a name in text added further down", () => {
-    expect(clean("Microsoft Excel\nPower BI", false)).toBe("Microsoft Excel\nPower BI");
-    expect(clean("Maria Lopez\nx1@example.com\nPower BI", false)).toBe("Power BI");
-  });
-
   it("takes the contact line at the top out whole, with its labels", () => {
     expect(clean("Maria Quill\nEmail: mq@example.com | LinkedIn | GitHub | mariaquill.dev | Akron, OH\nSQL")).toBe("SQL");
   });
@@ -165,6 +160,70 @@ describe("clean", () => {
   it("handles nothing", () => {
     expect(clean("")).toBe("");
     expect(clean("\n \n")).toBe("");
+  });
+});
+
+describe("a header that hides who it is", () => {
+  const BODY = "\nExperience\nBuilt pipelines in Python 3.11 with the full team\nCourses 100/200, Django";
+  it.each([
+    ["Jonathan (Jon) Smith\n312-555-0199 | jsmith22@gmail.com"],
+    ["Resume of Maria Lopez\njds99@gmail.com"],
+    ["maria lopez\njds99@gmail.com | 555-201-3344"],
+    ["Maria Lopez\n312–555–0199\nm@example.com"],
+    ["Maria Lopez\n312/555/0199\nm@example.com"],
+    ["Maria Lopez\n123-45-6789\nm@example.com"],
+    ["Maria Lopez\n1201 W Fulton Market Apt 1203\nm@example.com"],
+    ["Maria Lopez\n742 Evergreen Terr.\nm@example.com"],
+    ["Maria Lopez\n12 Elm Circle\nm@example.com"],
+    ["DANA KIM\n123 MAIN ST, AUSTIN, TX 78701\n(555) 555-0148 | dkim@example.com"],
+    ["Dana Kim\n1201 Broadway, Apt 4B, New York, NY 10024\n(555) 555 - 0148 | dkim@example.com"],
+    ["Dana Kim\n312•555•0199 | q77@example.com"],
+    ["Resume - Maria Lopez\nq77@example.com"],
+    ["MARIA\nLOPEZ\nq77@example.com"],
+    ["Maria\nLopez\nSan Jose, CA | (555) 555-0148"],
+    ["MARIA\nDE LA CRUZ\nq77@example.com"],
+    ["Maria Lopez\n1201 Broadway Apt B12\nNew York, NY 10024\nq77@example.com"],
+    ["Maria Lopez\n88 Oak Ave, Unit PH2, Denver, CO 80202\nq77@example.com"],
+    ["Maria Lopez\n12 St. Mary's Rd, Tulsa, OK 74103\nq77@example.com"],
+    ["Maria Lopez\n77 ELM CIRCLE, UNIT 4, CHICAGO, IL 60614-2011\nq77@example.com"],
+  ])("%j", (header) => expect(clean(header + BODY)).toBe(BODY.trim()));
+  it("finds the name below the kind of work", () => {
+    expect(clean(`Data Analyst\nMaria Lopez\nq77@example.com${BODY}`)).toBe(`Data Analyst${BODY}`);
+  });
+  it.each(["Maria Lopez, Dental Assistant", "Maria Lopez | Dental Assistant", "Dental Assistant\nMaria Lopez, RN", "Dental Assistant\nMaria Lopez | Akron, OH"])(
+    "takes the name from beside or below the kind of work: %j", (header) => {
+      const got = clean(`${header}\n(555) 555-0148 | sunny22@example.com\nWORK HISTORY\nTook x-rays\nMaria Lopez | Page 2 of 2`);
+      expect(got).not.toMatch(/Maria|Lopez|Akron/);
+      for (const kept of ["Dental Assistant", "WORK HISTORY", "Took x-rays"]) expect(got).toContain(kept);
+    });
+  it.each(["88 Willow Circle\nTulsa, OK 74103", "1201 Broadway Apt 4B", "2015 N Halsted St Apt 4", "123 MAIN ST\nTULSA, OK 74103"])(
+    "finds an address in a list of contact details further down: %j", (address) => {
+      const got = clean(`Maria Lopez\nRegistered Nurse\nSUMMARY\nCaring nurse.\nSKILLS\nEpic\nIV starts\nTelemetry\nCONTACT\nq77@example.com\n${address}`);
+      expect(got.endsWith("Telemetry\nCONTACT")).toBe(true);
+    });
+  it.each(["Typing 70 WPM, Excel, Google Drive, QuickBooks", "Crew Member, 5 Guys, Union Square", "Legal Assistant, 4 Judges, District Court", "Cisco CCNA 200-301"])(
+    "doesn't take a list for an address or a phone number: %j", (line) => {
+      expect(clean(`Maria Lopez\nmlopez@example.com\nSKILLS\n${line}${line.startsWith("Cisco") ? " • 2024" : ""}\nEXPERIENCE\nTook orders`)).toContain(line);
+    });
+  it.each([
+    "Jun 2022 – Aug 2023\tCashier\tCircle K", "2020 - 2022 Health Unit Coordinator, Mercy Hospital", "2021 – 2023\tFlight Attendant\tUnited Airlines",
+    "May 2021 – Aug 2023\tLine Cook\tUnion Square Hospitality", "2023\tVolunteer\tUnited Way", "2021 – 2022\tDelivery Driver\tDr. Pepper", "Java 17 Spring Boot Unit Testing Mockito",
+  ])("keeps the job on a line that starts with a number: %j", (line) => {
+    const got = clean(`Maria Lopez\nmlopez@example.com\nEXPERIENCE\n${line}`);
+    const words = line.replace(/^.*?(?=[A-Z][a-z]+ ?\t?(?:[A-Z][a-z]+ )?)/, "").split(/[\s,]+/).filter((w) => /^[A-Z][a-z]{3,}/.test(w));
+    for (const word of words) expect(got).toContain(word);
+  });
+  it.each([
+    ["Data Analyst\n(555) 555-0148 | sunny22@example.com\nPower BI, Tableau, SQL\nEXPERIENCE\nBuilt Power BI dashboards", "Built Power BI dashboards"],
+    ["SKILLS\nPatient Care\nVital Signs\nCONTACT\nsunny22@example.com\nEXPERIENCE\nPatient Care Technician", "Patient Care Technician"],
+    ["Junior Data Analyst\nMaria Lopez\nq77@example.com\nSKILLS\nData cleaning, Data modeling", "Data cleaning, Data modeling"],
+  ])("doesn't take a skill for the name: %j", (text, kept) => {
+    expect(clean(text)).toContain(kept);
+    expect(clean(text)).not.toContain("Lopez");
+  });
+  it("keeps work that looks like a name", () => {
+    expect(clean(`Python (Django) Developer\nq77@example.com${BODY}`)).toContain("Python (Django) Developer");
+    expect(clean(`full stack\nq77@example.com${BODY}`)).toContain("full stack");
   });
 });
 

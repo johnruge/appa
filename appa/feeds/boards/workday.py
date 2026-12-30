@@ -234,17 +234,20 @@ def _old(x: Listing, row: dict, since: date | None, today: date) -> bool:
     return x.posted_at < since
 
 
-def read(slug: str, opts: FeedOptions | None = None, seen: Collection[str] = ()) -> Read:
+def read(
+    slug: str, opts: FeedOptions | None = None, seen: Collection[str] = (), out: list[Listing] | None = None
+) -> Read:
     """A Workday board's open postings, newest first, from one empty search (opts.queries is not used).
 
     Paging stops at the end of the board (complete), or early (incomplete) at opts.max_results, MAX_PAGES,
     or after a page in which every posting is already in `seen` (ats_job_ids from earlier reads) or older
-    than opts.since. Postings older than opts.since are left out."""
+    than opts.since. Postings older than opts.since are left out. The postings go into `out` as they come, so the
+    caller has the first pages when a later one is refused."""
     opts = opts or FeedOptions()
+    out = [] if out is None else out
     tenant, wd, site = parse_slug(slug)
     api, today = _api(tenant, wd, site), date.today()
     facets = _us_facet(api) if opts.us_only else {}
-    out: list[Listing] = []
     urls: set[str] = set()
     offset, total = 0, None
     for _ in range(MAX_PAGES):

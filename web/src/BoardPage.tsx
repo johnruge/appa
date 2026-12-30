@@ -35,6 +35,8 @@ export function BoardPage({ search }: { search: string }) {
   const turned = useRef(false); // a page link was used, and the list hasn't been shown from its top yet
   const latest = useRef(filters);
   latest.current = filters;
+  const typed = useRef(text);
+  typed.current = text;
   useTitle(filters.q.trim());
 
   // Back, Forward and links change the search, and the box must follow.
@@ -81,10 +83,11 @@ export function BoardPage({ search }: { search: string }) {
     go(boardAddress({ ...next, q: text, page: 1 }), { keepScroll: true });
   }
 
-  /** Match with this from now on, best first; or with nothing, newest first again. */
+  /** Match with this from now on, best first; or with nothing, newest first again. Reading a file takes a moment, so
+  this goes by the filters and the search as they are by then. */
   function match(next: typeof mine) {
     keepMine(next);
-    go(boardAddress({ ...filters, q: text, match: next !== null, page: 1 }), { keepScroll: true });
+    go(boardAddress({ ...latest.current, q: typed.current, match: next !== null, page: 1 }), { keepScroll: true });
   }
 
   /** Run the search now, without waiting for the pause. */
@@ -156,7 +159,7 @@ export function Results({ table, board, match = false, now, remember, again, pag
       <div ref={table} className="table" tabIndex={-1}>
         <div className="heading small">
           <p role="status" className={board.problem ? "problem" : board.loading ? "working" : undefined}>
-            {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last, match))}
+            {board.problem || (board.loading ? (match ? "Finding your matches…" : "Loading jobs…") : past ? `There is no page ${page}.` : statusLine(board.total, page, last, match))}
           </p>
           {board.jobs.length > 0 && <><span aria-hidden="true">Location</span><span aria-hidden="true" className="when">Dropped</span></>}
         </div>
@@ -199,7 +202,6 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
           {job.company}
           {facts.terms && <span className="terms-line">{` · ${facts.terms}`}</span>}
         </p>
-        {job.why && job.why.length > 0 && <p className="why">Shared: {job.why.join(", ")}</p>}
       </div>
       <div className="where small">
         {facts.where && <p className="place" title={facts.where}>{facts.where}</p>}

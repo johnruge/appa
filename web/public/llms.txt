@@ -38,13 +38,13 @@ Each job has: id, title, company, location, country, region, places (every place
 GET /api/jobs/{id}  ->  the job, plus evidence: the posting's own words each tag was read from.
 duties and asks: up to 10 lines each in the posting's own words, what the person would do and what the employer asks for; more_points: how many others the posting has. Both are empty when the posting has no clear sections. The whole description is only on the employer's page.
 Quote the evidence when you tell the person why a job fits.
-posting_read: false means appa has only the title so far, not the posting: the level is a guess from the title, and "unknown", "not_mentioned" or null says nothing yet. Read the employer's page before you recommend the job.
+posting_read: false is an old, closed job that appa knows only by its title: the level is a guess, and "unknown", "not_mentioned" or null says nothing. Don't recommend it.
 
 ## Match a résumé
 
 POST /api/match  with Content-Type: application/json and {"resume": "...", "want": "..."}  ->  {jobs: [...], total_estimate, reading}
 
-The best-fitting jobs first, at most 300, compared by words and by meaning. Give either text or both; both is best. resume: up to 12,000 characters. want: what kind of job, in up to 200 characters ("ML inference engineer"). The parameters of /api/jobs work here too, in the address, with page instead of cursor. Each job also has why (words of the résumé that its posting has) and copies (how many other places have the same posting).
+The best-fitting jobs first, at most 300, compared by their titles, words and meaning. Give either text or both; both is best. resume: up to 12,000 characters. want: what kind of job, in up to 200 characters ("ML inference engineer"). Say places, pay and workplace with the parameters instead: in want they are passed over, and so is what someone doesn't want. The parameters of /api/jobs work here too, in the address, with page instead of cursor. Each job also has copies (how many other places have the same posting).
 Before you send a résumé, ask the person, and take out their name, contact details, schools and dates: they don't help. The server doesn't store what you send.
 The order is a suggestion, not a check: read each posting's facts before you recommend it.
 
