@@ -63,7 +63,6 @@ class Asked:
     meaning: np.ndarray | None = None  # the résumé's DIM numbers
     wants: tuple[tuple[str, ...], ...] = ()  # each thing they want, as stems
     wanted: np.ndarray | None = None  # one row of DIM numbers for each want
-    unwanted: tuple[tuple[str, ...], ...] = ()  # each thing they don't want, as stems
 
 
 @dataclass(frozen=True)
@@ -217,8 +216,7 @@ class Board:
         self, asked: Asked, allowed: np.ndarray, suits: np.ndarray | None = None, most: int = LISTED
     ) -> list[Fit]:
         """The best jobs for one person among `allowed` (job ids, ascending), best first, one for each company and
-        title, without those whose title is what they don't want. `suits`: what to add to each allowed job's score.
-        Which jobs are allowed doesn't change a score."""
+        title. `suits`: what to add to each allowed job's score. Which jobs are allowed doesn't change a score."""
         blocks = self._blocks
         ids = np.concatenate([np.zeros(0, np.int64), *(b.ids for b in blocks)])
         live = np.concatenate([np.zeros(0, bool), *(b.live for b in blocks)])
@@ -227,10 +225,7 @@ class Board:
             return []
         kin = np.concatenate([b.kin for b in blocks])
         want = dict.fromkeys((t for w in asked.wants for t in _parted(w)[0]), 1)
-        refused = {t for w in asked.unwanted for t in w}
-        hits = _Hits(blocks, asked.words or want, {*want, *refused, *(w for names, _ in LEVELS for w in names)})
-        for unwanted in asked.unwanted:
-            chosen &= ~hits.named(unwanted)
+        hits = _Hits(blocks, asked.words or want, {*want, *(w for names, _ in LEVELS for w in names)})
         parts = {"words": hits.bm25()}
         if asked.wants:
             parts["title"] = hits.in_titles(asked.wants)
@@ -346,10 +341,6 @@ class _Hits:
                 best = np.maximum(best, got / (1 + LEVEL if levels else 1))
         return best
 
-    def named(self, stems: Sequence[str]) -> np.ndarray:
-        """Whether each job's title has all of these words."""
-        return self._titles(np.isin(self.names, stems).astype(float)) >= len(set(stems))
-
     def _titles(self, worth: np.ndarray) -> np.ndarray:
         """For each job, what the words in its title are worth together."""
         return np.bincount(self.job[self.title], worth[self.word[self.title]], minlength=len(self.length))
@@ -425,12 +416,11 @@ def person(resume: str, model: Model | None) -> Asked:
 
 def wishing(asked: Asked, want: str, model: Model | None) -> Asked:
     """The same person, wanting this."""
-    wanted, unwanted = wish.read(want)
+    wanted = wish.read(want)
     return replace(
         asked,
         wants=tuple(tuple(wish.kind(k)) for k in wanted),  # "entry level data entry" has a word twice
         wanted=np.stack([model.ask(wish.plain(k)) for k in wanted]) if model and wanted else None,
-        unwanted=tuple(tuple(wish.kind(k)) for k in unwanted),
     )
 
 

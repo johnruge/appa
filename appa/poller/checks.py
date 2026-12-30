@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 import httpx
 from psycopg_pool import ConnectionPool
 
-from appa.poller import publish
+from appa.poller import limits, publish
 from appa.poller.config import Settings
 from appa.sources import http
 
@@ -28,13 +28,14 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
     so two poller processes never check the same link (a check that never finishes is retried next week)."""
     with pool.connection() as conn:
         return conn.execute(
-            """
+            f"""
             WITH picked AS (
               SELECT j.id FROM jobs j
               WHERE j.closed_at IS NULL AND coalesce(j.last_checked_at, j.first_seen_at) <= %(due)s
                 AND (j.last_seen_at <= %(due)s OR NOT EXISTS (
                   SELECT 1 FROM job_sightings js JOIN sources s ON s.id = js.source_id
                   WHERE js.job_id = j.id AND s.complete))
+                AND NOT {limits.closed_sql(limits.pace_key_sql("j.url"))}
               ORDER BY coalesce(j.last_checked_at, j.first_seen_at)
               LIMIT %(limit)s FOR UPDATE SKIP LOCKED)
             UPDATE jobs j SET last_checked_at = %(now)s FROM picked WHERE j.id = picked.id

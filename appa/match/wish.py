@@ -1,8 +1,9 @@
 """What someone says they want, in their own words: "ML engineer at a small company in Chicago, remote is fine, no
-sales" is one kind of job, one thing to leave out, and things the filters are for.
+sales" is one kind of job, and things the filters are for.
 
-It goes by rules, and only cuts what it is sure of: a word too many in a wish does little, and a job word lost or taken
-for something unwanted does harm. What could be meant either way counts as neither.
+It goes by rules, and only cuts what it is sure of: a word too many in a wish does little, and a lost job word does
+harm. What someone says no to isn't what they want, so it is passed over. It hides no job: a "no" that was misread
+would cost them the jobs they came for.
 """
 
 from __future__ import annotations
@@ -33,26 +34,38 @@ _WAY = re.compile(
     r"|\bcareer\s+in\b",
     re.I,
 )
-# A "no" about the person, or about how sure they are, says nothing about the kind of job.
+# Where a wish begins or goes on: "no sales, looking for marketing", "anything but prefer nursing".
+_WANTING = (
+    r"(?:want\w*|wanna|looking|seeking|prefer\w*|interested|would|ideally|mainly|mostly|maybe|perhaps|just|only"
+    r"|instead)\b"
+)
+_ON = rf"(?:(?!\b{_WANTING})[^,;.])*"  # up to there, or the end of the part
+# A "no" about the person, or about how sure they are, says nothing about the kind of job, and the rest is their wish:
+# "no experience software engineer", "no IT experience, help desk".
 _ABOUT_ME = re.compile(
-    r"\b(?:no|without|with\s+no|(?:do|ca|wo)n['\u2019]?t(?:\s+(?:have|need|want\s+to))?|(?:not|un)\s*(?:able|willing)\s+to)"
-    r"\s+(?:(?:any|an?|much|prior|previous|work|college|visa)\s+)*(?:experience|degree|diploma|licen[sc]e|certifi\w+|car"
-    r"|relocat\w*|commut\w*|visa|sponsorship)\b(?:\s+(?:is\s+)?(?:needed|required|necessary))?"
-    r"(?:\s+(?:in|with|as)\b[^,;.]*)?"
-    r"|\b(?:(?:do|would)n['\u2019]?t|not)\s+(?:really\s+)?(?:mind|care)\b[^,;.]*|\bif\s+not\b,?(?:\s+then\b)?"
-    r"|\b(?:no|not)\s+(?:sure|picky|preference|matter|problem|idea|rush)\b[^,;.]*"
-    r"|\bnon[\s-](?!profit)\w+",
+    r"\b(?:no|without|with\s+no|(?:do|ca|wo)n['\u2019]?t(?:\s+(?:have|need|want\s+to))?|(?:not|un)\s*(?:able|willing)\s+to"
+    r"|(?:do|can)\s*not(?:\s+(?:have|need|want\s+to))?)"
+    rf"\s+(?:(?!{_WANTING})[\w/-]+\s+){{0,3}}?(?:experience|degree|diploma|licen[sc]e|certifi\w+|car|relocat\w*|commut\w*"
+    r"|visa|sponsorship)\b(?:\s+(?:is\s+)?(?:needed|required|necessary))?"
+    rf"(?:\s+(?:in|with|as)\b{_ON})?"
+    rf"|\b(?:(?:do|does|did|would)n['\u2019]?t|not)\s+(?:really\s+)?(?:mind|care|matter|know)\b{_ON}"
+    rf"|\b(?:no|not)\s+(?:sure|picky|preference|matter|problem|idea|rush)\b{_ON}|\bif\s+not\b,?(?:\s+then\b)?",
     re.I,
 )
-_BUT = re.compile(r"\b(?:anything|everything|any\s+\w+)\s+but\b", re.I)  # "anything but sales"
+# "anything but sales", and not "anything but I prefer nursing"
+_BUT = re.compile(rf"\b(?:anything|everything|any\s+\w+)\s+but\b(?!\s+(?:i\b|{_WANTING}))", re.I)
+_ME = re.compile(r"\bME\b(?=\s+(?:or|and|new|grad\w*|intern\w*|entry|jobs?|roles?)\b)|(?<=\blevel )ME\b")
 _SENTENCE = re.compile(r"[;\n|]|(?<=\w{3})[.!?](?=\s|$)|\bbut\b", re.I)
 _NOT = re.compile(
     r"\b(?:no|not|never|nor|neither|none|nothing|without|except(?:\s+for)?|excluding|avoid(?:ing)?|hates?|dislikes?"
-    r"|(?:other|rather)\s+than|instead\s+of|(?:do|does|did|is|are|was|would|should|wo|ca)n['\u2019]?t)\b"
+    r"|(?:other|rather)\s+than|instead\s+of|(?:tired|sick)\s+of|(?:do|does|did|is|are|was|would|should|wo|ca)n['\u2019]?t)\b"
     r"(?!\s+(?:only|just|necessarily|limited)\b)",
     re.I,
 )
-_LIST = re.compile(r"\s+(?:or|and|nor)\s+|^\s*(?:or|and|nor)\s+", re.I)
+_UNABLE = re.compile(r"(?:ca|wo)n['\u2019]?t|never|without", re.I)  # "can't lift, driver or cook" lists what they want
+_AGAIN = re.compile(rf"\b(?:i\s+)?{_WANTING}", re.I)
+_OR = re.compile(r"\s+(?:or|and|nor)\s+", re.I)
+_LEADING = re.compile(r"^\s*(?:(?:or|and|nor)\b\s*)+", re.I)
 _LEVEL = re.compile(
     r"(?:(?:entry|junior)[\s-]level|junior|jr\.?|new\s+(?:college\s+)?grad\w*|recent\s+grad\w*|graduate|early\s+career"
     r"|intern(?:ship)?s?)(?:\s+(?:jobs?|roles?|positions?|level))*",
@@ -67,18 +80,22 @@ _ASIDE = frozenset(
     "employer opportunity opportunities hours pay pays paying salary least minimum remote remotely hybrid onsite wfh "
     "flexible anywhere location relocate relocation based near close small big large startup startups start-up need "
     "needed require required degree visa visas sponsor sponsors sponsorship h1b h-1b starting asap soon usa has have "
-    "had get am d m ll ve re don doesn didn isn aren won".split()
+    "had hi hello hey thanks get getting am do does did doing go going rather d m ll ve re don doesn didn isn aren "
+    "won".split()
 )
 # Common words that are part of what a job is called when they stand beside another: "social work", "full stack".
 _BESIDE = frozenset("company day days experience full new skills team teams time week work year years".split())
-# When someone works says nothing about the kind of job, and refusing it isn't the start of a list of unwanted jobs.
+# When someone works says nothing about the kind of job, and a "no" to it isn't the start of a list of unwanted jobs.
 _HOURS = frozenset(
     "1st 2nd 3rd first second third day days evening evenings holiday holidays morning mornings night nights overnight "
-    "overnights overtime schedule shift shifts weekday weekdays weekend weekends".split()
+    "overnights overtime schedule shift shifts weekday weekdays weekend weekends call monday tuesday wednesday "
+    "thursday friday saturday sunday mondays fridays saturdays sundays".split()
 )
-_TERMS = _HOURS | {"driving", "lifting", "travel"}
-# Letters that are a state and also work (a PA, an MA, CT scans, the OR): a state only right after a town.
+_TERMS = _HOURS | {"driving", "lifting", "travel", "traveling"}
+# Letters that are a state and also work (a PA, an MA, CT scans, the OR; an ME, ID badges): a state right after a town
+# or "in", and the last four also when they stand by themselves after a comma.
 _WORK_TOO = frozenset({"AR", "CT", "DE", "MA", "MD", "MT", "OR", "PA", "PR", "VA"})
+_WORK_MOSTLY = frozenset({"ID", "ME", "NM", "UT"})
 _NOT_TOWNS = frozenset(
     {"baker", "college", "corona", "cypress", "grants", "mason", "media", "post", "providence", "talent"}
 )
@@ -89,50 +106,94 @@ _AREAS = (
 _BEFORE = r"(?:\b(?:based\s+in|close\s+to|in|near|around|from|outside)\s+(?:the\s+)?(?:(?:downtown|greater)\s+)?)"
 
 
-def read(text: str) -> tuple[list[str], list[str]]:
-    """The kinds of job someone wants, and those they don't: "ML engineer, data analyst or MLOps, no sales" is three
-    and one."""
+def read(text: str) -> list[str]:
+    """The kinds of job someone wants: "ML engineer, data analyst or MLOps, no sales" is three."""
     text = re.sub(_IT + r"|^\s*or\b", lambda m: m.group().upper(), text, flags=re.I)  # "it support", "or nurse"
     text = re.sub(r"\bremote\s+sensing\b", "remote-sensing", text, flags=re.I)  # a trade, not a place to work
-    text = _without_places(_WAY.sub(" ", _AMOUNT.sub(" ", text)))
-    text = _BUT.sub("not", _ABOUT_ME.sub(", ", text))
-    wanted: list[str] = []
-    unwanted: list[str] = []
+    text = re.sub(r"\bnon\s+(?=\w)", "non-", text, flags=re.I)
+    text = _BUT.sub("not", _without_places(_WAY.sub(" ", _AMOUNT.sub(" ", text))))
+    text = _ME.sub("mechanical engineer", text)
+    out: list[str] = []
     for sentence in _SENTENCE.split(text):
-        listing = False  # after "no sales", so "marketing or retail" is more of the same, or what they want instead
-        parts = sentence.split(",")
+        parts = _ABOUT_ME.sub(", ", sentence).split(",")
+        listing = 0  # how many parts after "no sales" are more of the same: "marketing or retail"
         for n, part in enumerate(parts):
-            said, *refused = _NOT.split(part)
-            if listing and not refused:
-                listing = not _LIST.search(part)
+            if listing:
+                listing -= 1
                 continue
+            said, refused = _parted(part)
             # "or" parts two wishes only between them: "OR nurse" is an operating room nurse
-            wanted += re.split(r"(?<=\S)\s+or\s+", said, flags=re.I)
-            no = [" ".join(p.split()) for r in refused for p in _LIST.split(r)]
-            unwanted += no
-            more = next((p for p in parts[n + 1 :] if _LIST.search(p) or _NOT.search(p)), "")
-            listing = any(kind(p) and not _TERMS.issuperset(p.lower().split()) for p in no) and bool(_LIST.search(more))
-    wanted = [" ".join(w.split()) for w in wanted]
-    wanted = [p for p in wanted if kind(p) and not _is_town(p) and not _HOURS.issuperset(p.lower().split())]
-    wanted = [p for p in wanted if not _LEVEL.fullmatch(p)] or wanted  # the level is for the filter, beside a job
-    asked = [set(kind(p)) for p in wanted]
-    unwanted = [p for p in unwanted if kind(p) and not any(a.issuperset(kind(p)) for a in asked)]
-    return wanted[:MOST], unwanted[:MOST]
+            for wish in (w for s in said for w in re.split(r"(?<=\S)\s+or\s+", _unled(s), flags=re.I)):
+                if not _is_place(wish, alone=n > 0):
+                    out.append(" ".join(_unled(wish).split()))
+            if any(_is_job(r) for r in refused):
+                listing = _more(parts[n + 1 :])
+    out = [p for p in out if kind(p) and not _only(p, _HOURS)]
+    return ([p for p in out if not _LEVEL.fullmatch(p)] or out)[:MOST]  # the level is for the filter, beside a job
+
+
+def _parted(part: str) -> tuple[list[str], list[str]]:
+    """What a part says someone wants, and what it says no to: "data no sales just marketing" is two and one."""
+    wanted, refused = [], []
+    while m := _NOT.search(part):
+        wanted.append(part[: m.start()])
+        part = part[m.end() :]
+        # "I don't want sales" begins with the word that begins a wish; "no sales, I want marketing" goes on with one
+        again = next((a for a in _AGAIN.finditer(part) if kind(part[: a.start()])), None)
+        end = again.start() if again else len(part)
+        if not _UNABLE.fullmatch(m.group()):
+            refused.append(part[:end])
+        part = part[end:]
+    return [*wanted, part], refused
+
+
+def _more(parts: list[str]) -> int:
+    """How many of the parts after "no sales" may be more that someone doesn't want: "retail or food" ends such a list.
+    It could also be what they want instead, and then their résumé decides."""
+    for n, part in enumerate(parts, 1):
+        if _NOT.search(part) or _AGAIN.search(part):
+            return 0
+        sides = _OR.split(_unled(part))
+        if (len(sides) > 1 or _LEADING.match(part)) and all(_is_job(side) for side in sides):
+            return n
+    return 0
+
+
+def _unled(part: str) -> str:
+    """A part without the "or" that it begins with, unless that is the operating room."""
+    m = _LEADING.match(part)
+    return part[m.end() :] if m and not m.group().strip().isupper() else part
+
+
+def _is_job(part: str) -> bool:
+    """Whether a part names a kind of job, and not only hours, a level or a place."""
+    return bool(kind(part)) and not (_only(part, _TERMS) or _LEVEL.fullmatch(part.strip()) or _is_place(part))
+
+
+def _only(part: str, terms: frozenset[str]) -> bool:
+    """Whether a part says nothing but these words."""
+    return all(word.lower().strip("().!?") in terms or not kind(word) for word in part.split())
 
 
 def kind(part: str) -> list[str]:
-    """The words (stems) of a wish that say what kind of job it is."""
-    return [
-        w for raw in part.split() if raw.lower().strip("().!?\"'") not in _ASIDE
-        for w in words.words(raw) if w not in _ASIDE and re.search(r"[^\W\d_]", w)
-    ]  # fmt: skip
+    """The words (stems) of a wish that say what kind of job it is. "Non-CDL" is one word, not CDL, and says it only
+    beside another."""
+    out = []
+    for raw in part.split():
+        if raw.lower().strip("().!?\"'") in _ASIDE:
+            continue
+        said = words.words(raw)
+        if re.match(r"\W*non-(?!profit)", raw, re.I):
+            said = said[:1]
+        out += [w for w in said if w not in _ASIDE and re.search(r"[^\W\d_]", w)]
+    return out if any(not w.startswith("non-") or w.startswith("non-profit") for w in out) else []
 
 
 def plain(part: str) -> str:
     """A wish as the model reads it: "would love to be a full stack engineer" is a "full stack engineer". The rest of a
     sentence would pull in other jobs."""
     said = part.split()
-    tells = [False, *(bool(kind(word)) for word in said), False]
+    tells = [False, *(bool(kind(f"{word} x") != kind("x")) for word in said), False]
     return " ".join(
         word
         for n, word in enumerate(said, 1)
@@ -163,8 +224,15 @@ def _without_places(text: str) -> str:
     text = _places().sub(cut, text)
     codes = "|".join(sorted(STATES))
     text = re.sub(rf"\b((?:[A-Z][\w.'-]*\s+){{0,2}}[A-Z][\w.'-]*),?\s+({codes})\b", _without_town, text)
-    sure = "|".join(sorted(STATES.keys() - _WORK_TOO))
-    return re.sub(rf"{_BEFORE}?\b(?:{sure})\b|\bin\s+(?:MA|PA|CT|MD|VA)\b(?=\s*(?:$|[,;.]))", " ", text)
+    # "in MA or CT", also in small letters
+    some = "|".join(sorted(STATES.keys() - {"AR", "HI", "IN", "OK", "OR", "PR"}))
+    text = re.sub(
+        rf"\b(?:in|near|around|from)\s+(?:{some})\b(?:(?:\s*[,/&]\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)(?:{some})\b)*"
+        r"(?=\s*(?:$|[,;.]|or\b|and\b))",
+        " ", text, flags=re.I,
+    )  # fmt: skip
+    sure = "|".join(sorted(STATES.keys() - _WORK_TOO - _WORK_MOSTLY))
+    return re.sub(rf"{_BEFORE}?(?<![\w-])(?:{sure})\b(?!-\w)", " ", text)
 
 
 def _without_town(m: re.Match) -> str:
@@ -177,7 +245,11 @@ def _without_town(m: re.Match) -> str:
     return m.group()
 
 
-def _is_town(part: str) -> bool:
-    """Whether a whole part is a U.S. town: "nurse, Akron"."""
-    got = world.city(part)
-    return bool(got and got.country == "US") and part.lower() not in _NOT_TOWNS
+def _is_place(part: str, alone: bool = False) -> bool:
+    """Whether a whole part is a U.S. town or state: "nurse, Akron", "nurse, nj". `alone`: it stands after a comma."""
+    name = " ".join(part.split())
+    code = name.upper()
+    if code in STATES and code not in _WORK_TOO and (alone or code not in _WORK_MOSTLY):
+        return True
+    got = world.city(name)
+    return bool(got and got.country == "US") and name.lower() not in _NOT_TOWNS

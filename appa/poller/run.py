@@ -214,7 +214,14 @@ class Poller:
                 opts = FeedOptions(queries=(), max_results=s.max_results)
                 if reader is None:
                     return feed.fetch(source["slug"], opts)
-                got = reader(source["slug"], opts)
+                came: list[Listing] = []
+                try:
+                    got = reader(source["slug"], opts, out=came)
+                except limits.HostPaused:  # refused on a later page: the newest postings are in
+                    if not came or not source["backfilled"]:  # (a first read must know which postings are old)
+                        raise
+                    reached_end[0] = False
+                    return came
                 reached_end[0] = bool(got.complete)
                 return got.listings
         else:
@@ -298,8 +305,8 @@ class Poller:
 
     def _failed(self, source: dict, started: datetime, cls: str, left: float = 0) -> dict:
         """Record a failed read and schedule the next try: when the host's pause ends, `left` seconds from now, or
-        with backoff (set aside after many failures). The source that met a browser check waits its usual time too: if
-        only this one shows it, another finds the host open, and it doesn't close the host for all of them again."""
+        with backoff (set aside after many failures). A source that met a browser check waits at least its usual time:
+        if only some of a host's boards show it, another asks first and finds the host open."""
         s = self.settings
         now = self.clock()
         failures = source["failures"] + (0 if cls in HOST_WAITS else 1)
@@ -315,8 +322,10 @@ class Poller:
             wait = min(source["poll_every"] * 2 ** (failures - 1), s.max_backoff)
         with self.pool.connection() as conn:
             conn.execute(
-                "UPDATE sources SET failures = %s, last_error = %s, enabled = %s, next_poll_at = %s WHERE id = %s",
-                (failures, cls, enabled, now + wait, source["id"]),
+                "UPDATE sources SET failures = %s, enabled = %s, next_poll_at = %s, "  # (paused: it wasn't asked)
+                "last_error = CASE WHEN %s = 'paused' AND last_error = 'challenge' THEN last_error ELSE %s END "
+                "WHERE id = %s",
+                (failures, enabled, now + wait, cls, cls, source["id"]),
             )
             self._record(conn, source, started, now, False, {}, cls)
         log.info("read of %s/%s failed: %s", source["name"], source["slug"], cls)

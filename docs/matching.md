@@ -58,9 +58,10 @@ An earlier round, with 48 of these people and 30,308 jobs, compared the building
    say what kind of job this person does, and every job gets points for having them. One tool named on a résumé can bring
    a few odd jobs into those 30, but they don't share a title with the rest.
 4. **What the person wants** (`appa/match/wish.py`) is compared with the job's title and with its numbers. "ML engineer at a
-   small company in Chicago, remote is fine, no sales" is read as "ML engineer", and jobs with "sales" in the title are
-   left out. Place, pay, workplace and visas have filters, so those words are passed over. Said in such a sentence, the 68
-   people's wishes gave the same top ten as the bare job title for nearly all (at least 9 of 10 jobs for everyone). A level
+   small company in Chicago, remote is fine, no sales" is read as "ML engineer". Place, pay, workplace and visas have
+   filters, so those words are passed over, and what someone says no to isn't searched for (it hides
+   nothing either: a "no" that was misread would cost them the jobs they came for). Said in such a sentence, the 68
+   people's wishes gave the same top ten as the bare job title. A level
    ("entry level nurse") counts a little, never more than the job itself, as every job here is for people starting out.
 
 Each part is put on the same scale and added (`appa/match/board.py`):

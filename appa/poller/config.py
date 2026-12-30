@@ -67,10 +67,7 @@ class Settings:
     host_gaps: tuple[tuple[str, float], ...] = HOST_GAPS
     min_pause: timedelta = timedelta(minutes=10)  # after a 429 or 403 from a host
     max_pause: timedelta = timedelta(hours=6)  # a Retry-After longer than this is cut to this
-    # How long a host that shows a browser check is left alone: after the first, the second in a row, and so on.
-    challenge_pauses: tuple[timedelta, ...] = (
-        timedelta(minutes=10), timedelta(hours=1), timedelta(hours=6), timedelta(days=1), timedelta(weeks=1),
-    )  # fmt: skip
+    challenge_most: timedelta = timedelta(days=1)  # a browser check: min_pause, doubled for each in a row, up to this
     challenge_try: timedelta = timedelta(minutes=3)  # then one request may be out at a time, for at most this long
     pause_spread: timedelta = timedelta(minutes=5)  # a paused host's sources come back over this long, not at once
     describe_batch: int = 100  # posting texts fetched per pass of the queue

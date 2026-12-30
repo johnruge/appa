@@ -77,8 +77,8 @@ export function AboutPage() {
           from it is gone within 5 minutes. The text stays in your browser until you remove it.
         </p>
         <p>
-          If you say what you want, use a job title. "No sales" leaves out jobs with sales in the title. For place, pay,
-          level or remote work, use the filters. The order is a suggestion, so read a posting before you decide.
+          If you say what you want, use a job title. For place, pay, level or remote work, use the filters. The order is a
+          suggestion, so read a posting before you decide.
         </p>
       </details>
 

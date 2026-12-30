@@ -174,9 +174,31 @@ describe("a header that hides who it is", () => {
     ["Maria Lopez\n123-45-6789\nm@example.com"],
     ["Maria Lopez\n1201 W Fulton Market Apt 1203\nm@example.com"],
     ["Maria Lopez\n742 Evergreen Terr.\nm@example.com"],
+    ["Maria Lopez\n12 Elm Circle\nm@example.com"],
+    ["DANA KIM\n123 MAIN ST, AUSTIN, TX 78701\n(555) 555-0148 | dkim@example.com"],
+    ["Dana Kim\n1201 Broadway, Apt 4B, New York, NY 10024\n(555) 555 - 0148 | dkim@example.com"],
+    ["Dana Kim\n312•555•0199 | q77@example.com"],
+    ["Resume - Maria Lopez\nq77@example.com"],
+    ["MARIA\nLOPEZ\nq77@example.com"],
   ])("%j", (header) => expect(clean(header + BODY)).toBe(BODY.trim()));
   it("finds the name below the kind of work", () => {
     expect(clean(`Data Analyst\nMaria Lopez\nq77@example.com${BODY}`)).toBe(`Data Analyst${BODY}`);
+  });
+  it.each([
+    "Jun 2022 – Aug 2023\tCashier\tCircle K", "2020 - 2022 Health Unit Coordinator, Mercy Hospital", "2021 – 2023\tFlight Attendant\tUnited Airlines",
+    "May 2021 – Aug 2023\tLine Cook\tUnion Square Hospitality", "2023\tVolunteer\tUnited Way", "2021 – 2022\tDelivery Driver\tDr. Pepper", "Java 17 Spring Boot Unit Testing Mockito",
+  ])("keeps the job on a line that starts with a number: %j", (line) => {
+    const got = clean(`Maria Lopez\nmlopez@example.com\nEXPERIENCE\n${line}`);
+    const words = line.replace(/^.*?(?=[A-Z][a-z]+ ?\t?(?:[A-Z][a-z]+ )?)/, "").split(/[\s,]+/).filter((w) => /^[A-Z][a-z]{3,}/.test(w));
+    for (const word of words) expect(got).toContain(word);
+  });
+  it.each([
+    ["Data Analyst\n(555) 555-0148 | sunny22@example.com\nPower BI, Tableau, SQL\nEXPERIENCE\nBuilt Power BI dashboards", "Built Power BI dashboards"],
+    ["SKILLS\nPatient Care\nVital Signs\nCONTACT\nsunny22@example.com\nEXPERIENCE\nPatient Care Technician", "Patient Care Technician"],
+    ["Junior Data Analyst\nMaria Lopez\nq77@example.com\nSKILLS\nData cleaning, Data modeling", "Data cleaning, Data modeling"],
+  ])("doesn't take a skill for the name: %j", (text, kept) => {
+    expect(clean(text)).toContain(kept);
+    expect(clean(text)).not.toContain("Lopez");
   });
   it("keeps work that looks like a name", () => {
     expect(clean(`Python (Django) Developer\nq77@example.com${BODY}`)).toContain("Python (Django) Developer");

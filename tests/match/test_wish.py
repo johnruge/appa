@@ -51,6 +51,17 @@ from appa.match import wish
         ("Medical Assistant (MA)", ["Medical Assistant (MA)"]),
         ("AP/AR", ["AP/AR"]),
         ("nurse in OR", ["nurse OR"]),
+        ("teacher in MA or CT", ["teacher"]),
+        ("nurse in ct, ma, or ri", ["nurse"]),
+        ("teacher in MA, OR nurse", ["teacher", "OR nurse"]),
+        ("I want to work in PR", ["PR"]),
+        ("marketing, nj or ny", ["marketing"]),
+        ("nurse, ME", ["nurse"]),
+        ("ME or EE, UT technician", ["mechanical engineer", "EE", "UT technician"]),
+        ("entry level ME", ["entry level mechanical engineer"]),
+        ("Engineering CO-OP", ["Engineering CO-OP"]),
+        ("non-CDL driver, non destructive testing", ["non-CDL driver", "non-destructive testing"]),
+        ("something non-technical", []),
         ("new grad pa", ["new grad pa"]),
         ("US tax accountant", ["tax accountant"]),
         ("mobile developer, reading specialist, baker", ["mobile developer", "reading specialist", "baker"]),
@@ -60,39 +71,46 @@ from appa.match import wish
         ("can't relocate, nurse, don't care where", ["nurse"]),
         ("not only software", ["software"]),
         ("software engineer, if not then data analyst", ["software engineer", "data analyst"]),
+        ("help desk, no IT experience", ["help desk"]),
+        ("no experience in nursing but want to be a CNA", ["CNA"]),
+        ("no experience in sales looking for marketing", ["marketing"]),
+        ("don't care about pay just want to be a teacher", ["teacher"]),
+        ("can't lift heavy, warehouse or driver", ["warehouse", "driver"]),
     ],
 )
 def test_what_someone_wants(said, wanted):
-    got, unwanted = wish.read(said)
-    assert [wish.plain(p) for p in got] == wanted
-    assert set(unwanted) <= {"weekends", "nights"}
+    assert [wish.plain(p) for p in wish.read(said)] == wanted
 
 
 @pytest.mark.parametrize(
-    ("said", "wanted", "unwanted"),
+    ("said", "wanted"),
     [
-        ("software engineer, no sales", ["software engineer"], ["sales"]),
-        ("no sales or marketing", [], ["sales", "marketing"]),
-        ("neither sales nor retail", [], ["sales", "retail"]),
-        ("anything but sales", [], ["sales"]),
-        ("something that isn't sales", [], ["sales"]),
-        ("nothing in sales", [], ["in sales"]),
-        ("customer success not support", ["customer success"], ["support"]),
-        ("I like data. No cold calling!", ["I like data"], ["cold calling"]),
-        ("not sales but marketing", ["marketing"], ["sales"]),
-        # more of the same, or what they want instead? It counts as neither
-        ("graphic designer, no sales, retail or food", ["graphic designer"], ["sales"]),
-        ("no weekends, nurse or medical assistant", ["nurse", "medical assistant"], ["weekends"]),
-        ("sales engineer, no sales", ["sales engineer"], []),  # what they want comes first
-        ("I don't mind sales", [], []),
+        ("software engineer, no sales", ["software engineer"]),
+        ("no sales or marketing", []),
+        ("neither sales nor retail", []),
+        ("anything but sales", []),
+        ("something that isn't sales", []),
+        ("I don't want to do sales", []),
+        ("customer success not support", ["customer success"]),
+        ("I like data. No cold calling!", ["I like data"]),
+        # and where the wish goes on
+        ("not sales but marketing", ["marketing"]),
+        ("no sales just marketing", ["just marketing"]),
+        ("open to anything but prefer nursing", ["prefer nursing"]),
+        ("no sales, data analyst, remote or hybrid", ["data analyst"]),
+        ("no sales, looking for marketing or HR", ["looking for marketing", "HR"]),
+        ("no weekends, nurse or medical assistant", ["nurse", "medical assistant"]),
+        ("nurse, no nights, weekends, or holidays", ["nurse"]),
+        # more of the same, or what they want instead? Then the résumé decides
+        ("graphic designer, no sales, retail or food", ["graphic designer"]),
     ],
 )
-def test_what_someone_does_not_want(said, wanted, unwanted):
-    assert wish.read(said) == (wanted, unwanted)
+def test_what_someone_says_no_to_is_not_a_wish(said, wanted):
+    assert wish.read(said) == wanted
 
 
 def test_only_so_many_are_read():
-    assert len(wish.read(", ".join(f"job{i}" for i in range(20)))[0]) == wish.MOST
+    assert len(wish.read(", ".join(f"job{i}" for i in range(20)))) == wish.MOST
 
 
 @pytest.mark.parametrize(

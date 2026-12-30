@@ -205,7 +205,7 @@ def test_what_someone_wants_is_read_as_they_mean_it():
     assert best(board, "", "C++or Java, sales") != []
 
 
-def test_a_wish_in_a_sentence_leaves_out_what_someone_does_not_want():
+def test_a_wish_in_a_sentence_asks_for_the_job_it_names():
     jobs = {
         1: ("A", "Machine Learning Engineer", "Train models."),
         2: ("B", "Sales Representative - Remote", "Sell plans. Remote is fine."),
@@ -215,11 +215,10 @@ def test_a_wish_in_a_sentence_leaves_out_what_someone_does_not_want():
     board = b.Board()
     board.put(rows(jobs))
     wish = "machine learning engineer at a small company in Chicago, remote is fine, no sales"
-    assert [f.job_id for f in best(board, "", wish, allowed=tuple(jobs))] == [1]
-    found = [f.job_id for f in best(board, "Trained models to sell plans. Remote.", wish, allowed=tuple(jobs))]
-    assert found[0] == 1 and not {2, 4} & set(found)
-    found = [f.job_id for f in best(board, "Trained models to sell plans.", "no sales", allowed=tuple(jobs))]
-    assert found == [1]  # a wish that only says what not leaves the rest to the résumé
+    assert [f.job_id for f in best(board, "", wish, allowed=tuple(jobs))] == [1, 4]
+    resume = "Trained models to sell plans."
+    assert best(board, resume, wish, allowed=tuple(jobs))[0].job_id == 1
+    assert best(board, resume, "no sales", allowed=tuple(jobs)) == best(board, resume, "", allowed=tuple(jobs))
 
 
 def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):

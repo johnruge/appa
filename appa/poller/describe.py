@@ -47,10 +47,12 @@ _DUE = f"""
       FROM jobs
       WHERE (NOT has_text OR country_check <> 'ok') AND closed_at IS NULL AND (describe_tries < %(tries)s OR waiting)
         AND (describe_after IS NULL OR describe_after <= %(now)s)),
+    refused AS (
+      SELECT js.job_id FROM sources s JOIN job_sightings js ON js.source_id = s.id WHERE s.last_error = 'challenge'),
     ranked AS (
-      SELECT u.*, row_number() OVER (PARTITION BY host ORDER BY waiting DESC, need, first_seen_at DESC, id) AS turn
-      FROM unread u
-      WHERE NOT EXISTS (SELECT 1 FROM fetch_limits f WHERE f.host = u.host AND f.paused_until > now())),
+      SELECT u.*, row_number() OVER (PARTITION BY host
+               ORDER BY id IN (SELECT job_id FROM refused), waiting DESC, need, first_seen_at DESC, id) AS turn
+      FROM unread u WHERE NOT {limits.closed_sql("u.host")}),
     picked AS (
       SELECT j.id, r.need, r.turn, r.waiting FROM jobs j JOIN ranked r ON r.id = j.id
       WHERE r.turn <= %(per_host)s
@@ -73,9 +75,9 @@ _DUE = f"""
 
 
 def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
-    """Claim open jobs with no text yet, or no clear country, that are due a try: a few per host and none from a
-    paused host, with every source that saw them. Claiming pushes describe_after forward, so two poller processes
-    never fetch the same text."""
+    """Claim open jobs with no text yet, or no clear country, that are due a try: a few per host and none from one
+    that is closed to us, with every source that saw them. The jobs of a board that showed a browser check come after
+    the host's others. Claiming pushes describe_after forward, so two poller processes never fetch the same text."""
     params = {
         "tries": settings.describe_tries, "now": now, "n": settings.describe_batch,
         "per_host": settings.describe_per_host, "lease": now + LEASE,
@@ -108,7 +110,7 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
             text = tagging.visible_text(page.text if page else got)
         except Exception as e:  # feeds raise httpx and parse errors; any of them means "not this time"
             log.info("describe failed for job %s: %s", job["id"], type(e).__name__)
-            if _told_to_wait(e):  # a page that shows a browser check mustn't be the one that asks its site first again
+            if _told_to_wait(e):  # a page that shows a browser check lets the others go first
                 wait = max(wait, settings.board_every if isinstance(e, limits.Challenged) else settings.min_pause)
             continue
         if text or (page and page.hints.get("country")):

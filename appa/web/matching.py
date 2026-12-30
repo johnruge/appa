@@ -1,9 +1,9 @@
 """POST /api/match: the public jobs that fit a résumé, best first, under the same filters as /api/jobs.
 
 The body is {"resume": text, "want": text}, either may be empty. The page takes out what looks like the name, contact
-details, schools and dates before sending it. Here the text is used to work out the list and dropped: it is never written
-to the database, a file or a log. What was worked out from it (its separate words and how often each is used, the model's
-numbers, the list of jobs) stays in memory for at most 5 minutes under a hash of the text, so that the next page of the
+details, schools and dates before sending it. Here the text is used to work out the list and dropped: it is never
+written to the database, a file or a log. What was worked out from it (its separate words and how often each is used,
+the model's numbers, the list of jobs) stays in memory for at most 5 minutes under a hash of the text, so that the next page of the
 list is quick.
 
 Every public job's match row is kept in memory, brought up to date every REFRESH seconds. Which jobs may be shown is
@@ -187,7 +187,7 @@ def read_body(raw: bytes) -> tuple[str, str]:
         raise BadQuery(f"resume must be at most {MAX_RESUME:,} characters")
     if len(want) > MAX_WANT:
         raise BadQuery(f"want must be at most {MAX_WANT} characters")
-    if not words.asked(resume) and not wish.read(want)[0]:
+    if not words.asked(resume) and not wish.read(want):
         raise BadQuery("add your résumé, or say what kind of job you want")
     return resume, want
 

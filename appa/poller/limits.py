@@ -7,7 +7,7 @@ pauses it too when it comes with Retry-After or is the host's second 403 in the 
 403 can just mean "wrong endpoint" (feeds then try another one on that host).
 
 Some sites answer with a browser check instead ("enable JavaScript"). That isn't a rate limit, and appa doesn't
-try to pass it: the host is paused, for longer each time in a row (Settings.challenge_pauses), and until it gives
+try to pass it: the host is paused, twice as long each time in a row (up to Settings.challenge_most), and until it gives
 a good answer again only one request at a time goes out to it.
 
 All of appa's requests go through appa/sources/http.py. `install()` puts a `PoliteTransport` under it, so
@@ -105,9 +105,9 @@ class Limiter:
         """Pause a host that showed a browser check, longer each time in a row, or for the `seconds` it asked for if
         that is more (up to max_pause); returns how many seconds are left. `before` is what wait_turn returned: of
         several requests that were out together, only the first counts."""
-        pauses = self.settings.challenge_pauses
-        asked = timedelta(seconds=min(seconds or 0, self.settings.max_pause.total_seconds()))
-        length = max(pauses[min(before, len(pauses) - 1)], asked)
+        s = self.settings
+        asked = timedelta(seconds=min(seconds or 0, s.max_pause.total_seconds()))
+        length = max(min(s.min_pause * 2 ** min(before, 20), s.challenge_most), asked)
         counted = self._one(
             """
             UPDATE fetch_limits SET challenges = challenges + 1, paused_until = greatest(paused_until, now() + %(len)s)
@@ -194,6 +194,15 @@ def read_had_errors() -> bool:
 # Hosts where many companies share one server that rate-limits as a whole: every tenant on a Workday
 # cluster (acme.wd5.myworkdayjobs.com, other.wd5.myworkdayjobs.com) takes turns as wd5.myworkdayjobs.com.
 SHARED_SERVERS = ("myworkdayjobs.com", "myworkdaysite.com")
+
+
+def closed_sql(host: str) -> str:
+    """SQL: whether single job pages of the host in this column or expression must wait: it is paused, or it showed a
+    browser check and none of its boards has been let in since. Boards ask first, as each has many jobs and one that is
+    refused lets the others go before it (run.py); 12 hours after the pause any page may ask."""
+    return f"""EXISTS (
+        SELECT 1 FROM fetch_limits f WHERE f.host = {host}
+          AND f.paused_until > now() - CASE WHEN f.challenges > 0 THEN interval '12 hours' ELSE interval '0' END)"""
 
 
 def pace_key_sql(url: str) -> str:

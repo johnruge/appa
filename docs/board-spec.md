@@ -176,9 +176,8 @@ how well: [matching.md](matching.md).
     `posting_read`: false for an older job that closed before appa read more than its title (the page then says "Not read
     yet", not "Not stated").
   - `POST /api/match` with `{resume, want}` (12,000 and 200 characters at most, either may be empty) and the same filters
-    in the address: at most 300 jobs, best first. Each also has `copies` (the same posting in other places). What `want`
-    says it doesn't want ("no sales") is left out by title; places, pay and workplace in it are passed over, as they have
-    filters.
+    in the address: at most 300 jobs, best first. Each also has `copies` (the same posting in other places). Places,
+    pay and workplace in `want` are passed over, as they have filters, and so is what it says no to ("no sales").
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.
   - `/api/places`: every U.S. state and city with live jobs and its count, most first (reused for 5 minutes).
   - `/api/stats`: jobs live, new today, sources read in the last day, last read time.

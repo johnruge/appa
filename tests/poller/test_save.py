@@ -371,7 +371,7 @@ def test_a_workday_read_that_stopped_early_closes_nothing(poller, pg, clock, mon
 
     feeds.load_all()
     got = {"listings": [gh(1), gh(2)], "complete": True}
-    monkeypatch.setattr(workday, "read", lambda slug, opts=None, seen=(): workday.Read(**got))
+    monkeypatch.setattr(workday, "read", lambda slug, opts=None, seen=(), out=None: workday.Read(**got))
     sid = add_board(pg, "acme:wd1:External", ats="workday")
     read(poller, sid)
     got.update(listings=[gh(1)], complete=False)  # e.g. Workday repeated a page and paging gave up
