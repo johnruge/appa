@@ -7,13 +7,12 @@ whole tuple at once, so a match that is under way keeps the one it started with.
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 
-from appa.match import words
+from appa.match import wish, words
 from appa.match.model import DIM, Model, reads, unit
 
 BLOCK = 8192
@@ -21,7 +20,6 @@ K1, B = 1.2, 0.5  # BM25: how fast repeating a word stops helping, and how much 
 MOST_WORDS = 80  # a résumé's strongest words
 TOO_COMMON = 0.2  # a word in more of the jobs than this says nothing about which one fits...
 FEW = 50  # ...unless that is only a handful of jobs
-MOST_WANTS = 5  # "data analyst, business analyst" is two
 LISTED = 300  # the best jobs that are shown
 LIKE = 30  # the best matches by a first look: what they are called says what kind of job this person does...
 SHARED = 0.06  # ...going by the words that more than this share of them have...
@@ -31,11 +29,6 @@ NAMES = 12  # ...the most telling ones only
 # has it too comes a little higher. How each level is written, and how many of its words a title needs.
 LEVELS = ((("grad", "graduat"), 1), (("junior", "jr"), 1), (("entry", "level"), 2))
 LEVEL = 0.25  # what the level counts, beside the other words together
-# "it" is the trade ("it support") unless it is the pronoun ("I enjoy it", "it has to be remote").
-_IT = (
-    r"(?<!\bdo )(?<!\bmake )(?<!\blike )(?<!\blove )(?<!\benjoy )\bit\b"
-    r"(?!['\u2019]|\s+(?:is|has|was|can|will|would|should|could|must|needs|pays|to|be)\b)"
-)
 
 # How the parts add up (they are each 0 to 1). Measured in docs/matching.md.
 FIRST = {"words": 0.25, "meaning": 0.25, "named": 0.5}  # the first look
@@ -70,6 +63,7 @@ class Asked:
     meaning: np.ndarray | None = None  # the résumé's DIM numbers
     wants: tuple[tuple[str, ...], ...] = ()  # each thing they want, as stems
     wanted: np.ndarray | None = None  # one row of DIM numbers for each want
+    unwanted: tuple[tuple[str, ...], ...] = ()  # each thing they don't want, as stems
 
 
 @dataclass(frozen=True)
@@ -197,7 +191,8 @@ class Board:
         self, asked: Asked, allowed: np.ndarray, suits: np.ndarray | None = None, most: int = LISTED
     ) -> list[Fit]:
         """The best jobs for one person among `allowed` (job ids, ascending), best first, one for each company and
-        title. `suits`: what to add to each of those jobs' scores. Which jobs are allowed doesn't change a score."""
+        title, without those whose title is what they don't want. `suits`: what to add to each allowed job's score.
+        Which jobs are allowed doesn't change a score."""
         blocks = self._blocks
         ids = np.concatenate([np.zeros(0, np.int64), *(b.ids for b in blocks)])
         live = np.concatenate([np.zeros(0, bool), *(b.live for b in blocks)])
@@ -206,7 +201,10 @@ class Board:
             return []
         kin = np.concatenate([b.kin for b in blocks])
         want = dict.fromkeys((t for w in asked.wants for t in _parted(w)[0]), 1)
-        hits = _Hits(blocks, asked.words or want, {*want, *(w for names, _ in LEVELS for w in names)})
+        refused = {t for w in asked.unwanted for t in w}
+        hits = _Hits(blocks, asked.words or want, {*want, *refused, *(w for names, _ in LEVELS for w in names)})
+        for unwanted in asked.unwanted:
+            chosen &= ~hits.named(unwanted)
         parts = {"words": hits.bm25()}
         if asked.wants:
             parts["title"] = hits.in_titles(asked.wants)
@@ -318,6 +316,10 @@ class _Hits:
                 best = np.maximum(best, got / (1 + LEVEL if levels else 1))
         return best
 
+    def named(self, stems: Sequence[str]) -> np.ndarray:
+        """Whether each job's title has all of these words."""
+        return self._titles(np.isin(self.names, stems).astype(float)) >= len(set(stems))
+
     def _titles(self, worth: np.ndarray) -> np.ndarray:
         """For each job, what the words in its title are worth together."""
         return np.bincount(self.job[self.title], worth[self.word[self.title]], minlength=len(self.length))
@@ -396,15 +398,6 @@ def _sum(parts: dict[str, np.ndarray], shares: dict[str, float]) -> np.ndarray:
 # ---- the two sides ----------------------------------------------------------------------------------------------
 
 
-def wants(text: str) -> list[str]:
-    """What someone says they want, one kind of job each: "ML engineer, data analyst or MLOps" is three."""
-    text = re.sub(_IT + r"|^\s*or\b", lambda m: m.group().upper(), text, flags=re.I)  # "it support", "or nurse"
-    # "or" parts two wishes only between them: "OR nurse" is an operating room nurse
-    parts = re.split(r"[,;\n|]|(?<=[^\s,;|])\s+or\s+", text, flags=re.I)
-    out = [" ".join(p.split()) for p in parts]
-    return [p for p in out if words.words(p)][:MOST_WANTS]
-
-
 def _parted(want: Sequence[str]) -> tuple[list[str], list[tuple[tuple[str, ...], int]]]:
     """What someone wants without its level, and the levels it names: "entry-level nurse" is a nurse. A wish that is
     only a level is taken as it is, and "data entry" names no level."""
@@ -423,11 +416,12 @@ def person(resume: str, model: Model | None) -> Asked:
 
 def wishing(asked: Asked, want: str, model: Model | None) -> Asked:
     """The same person, wanting this."""
-    kinds = wants(want)
+    wanted, unwanted = wish.read(want)
     return replace(
         asked,
-        wants=tuple(tuple(words.words(k)) for k in kinds),  # "entry level data entry" has a word twice
-        wanted=np.stack([model.ask(k) for k in kinds]) if model and kinds else None,
+        wants=tuple(tuple(wish.kind(k)) for k in wanted),  # "entry level data entry" has a word twice
+        wanted=np.stack([model.ask(wish.plain(k)) for k in wanted]) if model and wanted else None,
+        unwanted=tuple(tuple(wish.kind(k)) for k in unwanted),
     )
 
 
@@ -442,4 +436,4 @@ def job_row(job_id: int, company: str, title: str, points: list[str], body: str)
     return Row(job_id, words.kin(company, title), terms, counts, None), reads(title, points, body)
 
 
-__all__ = ["SUITS", "Asked", "Board", "Fit", "Row", "ask", "job_row", "person", "unit", "wants", "wishing"]
+__all__ = ["SUITS", "Asked", "Board", "Fit", "Row", "ask", "job_row", "person", "unit", "wishing"]

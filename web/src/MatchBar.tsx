@@ -59,7 +59,7 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
                 placeholder="Want something specific? ML inference engineer…" onChange={(e) => setWant(e.target.value)} />
               {want.trim() !== mine.want && <button type="submit" className="boxed">Update</button>}
             </form>
-            <span className="small">
+            <span className="file small">
               <button className="quiet" {...pick}>{mine.resume ? "Change résumé" : "Add your résumé"}</button>
               <button type="button" className="quiet" onClick={() => { setSaid(null); keep(null); }}>Remove</button>
             </span>

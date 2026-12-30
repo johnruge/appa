@@ -145,11 +145,11 @@ poller saves them in `job_points`, and `appa_web` reads only those. A posting wi
 how well: [matching.md](matching.md).
 
 - The page reads the file in the browser, takes out what looks like the name, contact details, schools, places and dates,
-  and shows what is left. Exactly that is sent. The server never writes it to the database, a file or a log. For at most
+  and sends the rest. The file itself is never sent. The server never writes the text to the database, a file or a log. For at most
   5 minutes it keeps, in memory and under a hash, what it worked out from it for the next page of the list: the separate
   words, the model's numbers and the job list.
-- Each posting is read once, when its text arrives: its words are counted and the model turns it into 256 numbers, both
-  kept in `job_match`. A changed posting is read again, copies of a posting are read once, and the row goes when its job
+- Each posting is read once, when its text arrives: its words are counted and the model turns it into 256 numbers, and
+  its title into 256 more, all kept in `job_match`. A changed posting is read again, copies of a posting are read once, and the row goes when its job
   closes. Nothing is computed again because the board changed.
 - `appa_web` holds the rows in memory and may read only them, not posting text.
 - The model runs in the poller and the API on the server's own CPU. Without its files, matching goes by words alone.
@@ -161,7 +161,8 @@ how well: [matching.md](matching.md).
 - `appa.search.refresh_words(conn)`: rebuilds `title_words` (the poller calls it after reads).
 - `appa.search.find(conn, Query) -> Page` and `appa.search.read(q: str) -> Reading` (how the
   query was understood).
-- `appa.match.board.Board.match(asked, allowed)`: the order; `appa.match.model`: the small language model.
+- `appa.match.board.Board.match(asked, allowed)`: the order; `appa.match.wish`: how a wish is read; `appa.match.model`:
+  the small language model.
 - API (JSON, no login, rate-limited; GET except `/api/match`):
   - `/api/jobs` with `q`, `level` (comma list), `window` (`1d`, `3d`, `7d`, `30d`, `90d`, `week`
     and `month` for this week (from Monday) or month so far, `all`, a month `2026-11`, a day
@@ -175,8 +176,9 @@ how well: [matching.md](matching.md).
     `posting_read`: false for an older job that closed before appa read more than its title (the page then says "Not read
     yet", not "Not stated").
   - `POST /api/match` with `{resume, want}` (12,000 and 200 characters at most, either may be empty) and the same filters
-    in the address: at most 300 jobs, best first. Each also has `why` (the person's words that the posting has) and
-    `copies` (the same posting in other places).
+    in the address: at most 300 jobs, best first. Each also has `copies` (the same posting in other places). What `want`
+    says it doesn't want ("no sales") is left out by title; places, pay and workplace in it are passed over, as they have
+    filters.
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.
   - `/api/places`: every U.S. state and city with live jobs and its count, most first (reused for 5 minutes).
   - `/api/stats`: jobs live, new today, sources read in the last day, last read time.

@@ -24,7 +24,7 @@ def test_it_and_the_operating_room_are_work():
     assert words.asked("Helped the ICU, OR and IT staff") == {"icu": 1, "OR": 1, "IT": 1, "staff": 1}
 
 
-def test_a_word_is_shown_as_it_was_written():
+def test_words_come_with_how_they_were_written():
     assert dict(words.written("TensorRT and vLLM kernels")) == {
         "tensorrt": "TensorRT",
         "vllm": "vLLM",

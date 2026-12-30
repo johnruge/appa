@@ -26,7 +26,7 @@ import numpy as np
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 
-from appa.match import board, model
+from appa.match import board, model, wish, words
 from appa.search import BadQuery, Query, engine
 from appa.store import db
 from appa.web import replies
@@ -187,7 +187,7 @@ def read_body(raw: bytes) -> tuple[str, str]:
         raise BadQuery(f"resume must be at most {MAX_RESUME:,} characters")
     if len(want) > MAX_WANT:
         raise BadQuery(f"want must be at most {MAX_WANT} characters")
-    if not board.words.asked(resume) and not board.wants(want):
+    if not words.asked(resume) and not wish.read(want)[0]:
         raise BadQuery("add your résumé, or say what kind of job you want")
     return resume, want
 

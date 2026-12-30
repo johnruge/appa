@@ -180,18 +180,6 @@ def test_many_small_updates_give_the_same_answer_as_one_load(step):
     assert want and [(f.job_id, f.score) for f in best(often, resume, allowed=tuple(jobs))] == want
 
 
-def test_wants_are_split():
-    assert b.wants("ML engineer, data analyst or CI/CD engineer; ,") == [
-        "ML engineer",
-        "data analyst",
-        "CI/CD engineer",
-    ]
-    assert len(b.wants(", ".join(f"job{i}" for i in range(20)))) == b.MOST_WANTS
-    assert b.wants("the, and") == []
-    assert b.wants("OR nurse, ICU or OR nurse") == ["OR nurse", "ICU", "OR nurse"]  # an operating room nurse
-    assert best(built(), "", "C++or Java, React") != []
-
-
 def test_what_someone_wants_is_read_as_they_mean_it():
     jobs = {
         1: ("A", "IT Support Technician", "Fix laptops."),
@@ -214,7 +202,24 @@ def test_what_someone_wants_is_read_as_they_mean_it():
                         ("new grad accountant", 8), ("accountant", 9), ("data entry", 10), ("entry level data entry clerk", 10),
                         ("entry-level data", 11), ("finance, I enjoy it", 12), ("finance but it has to be fun", 12)):  # fmt: skip
         assert best(board, "", want, allowed=tuple(jobs))[0].job_id == first, want
-    assert b.wants("finance, I enjoy it") == ["finance", "I enjoy it"]
+    assert best(board, "", "C++or Java, sales") != []
+
+
+def test_a_wish_in_a_sentence_leaves_out_what_someone_does_not_want():
+    jobs = {
+        1: ("A", "Machine Learning Engineer", "Train models."),
+        2: ("B", "Sales Representative - Remote", "Sell plans. Remote is fine."),
+        3: ("C", "Chicago Store Clerk", "Small company, big heart."),
+        4: ("D", "Sales Engineer, Machine Learning", "Sell models."),
+    }
+    board = b.Board()
+    board.put(rows(jobs))
+    wish = "machine learning engineer at a small company in Chicago, remote is fine, no sales"
+    assert [f.job_id for f in best(board, "", wish, allowed=tuple(jobs))] == [1]
+    found = [f.job_id for f in best(board, "Trained models to sell plans. Remote.", wish, allowed=tuple(jobs))]
+    assert found[0] == 1 and not {2, 4} & set(found)
+    found = [f.job_id for f in best(board, "Trained models to sell plans.", "no sales", allowed=tuple(jobs))]
+    assert found == [1]  # a wish that only says what not leaves the rest to the résumé
 
 
 def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):

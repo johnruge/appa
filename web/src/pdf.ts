@@ -10,7 +10,7 @@ const WIDE = 12; // points: a gap this wide, and wider than the letters are high
 
 /** Every line of text, top to bottom. */
 export async function pdfText(data: Uint8Array): Promise<string> {
-  const task = getDocument({ data, worker: reader, useSystemFonts: false, disableFontFace: true });
+  const task = getDocument({ data, worker: reader, useSystemFonts: false, disableFontFace: true, verbosity: 0 });
   try {
     const pdf = await task.promise;
     const lines: string[] = [];
