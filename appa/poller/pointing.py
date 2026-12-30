@@ -13,9 +13,10 @@ _DUE = """
       ORDER BY j.levels && ARRAY['new_grad', 'entry'] DESC, j.first_seen_at DESC LIMIT %s) due ON due.id = t.job_id
 """
 _SAVE = """
-    INSERT INTO job_points (job_id, duties, asks, hash, version) VALUES (%s, %s, %s, %s, %s)
+    INSERT INTO job_points (job_id, duties, asks, more, hash, version) VALUES (%s, %s, %s, %s, %s, %s)
     ON CONFLICT (job_id) DO UPDATE
-      SET duties = EXCLUDED.duties, asks = EXCLUDED.asks, hash = EXCLUDED.hash, version = EXCLUDED.version
+      SET duties = EXCLUDED.duties, asks = EXCLUDED.asks, more = EXCLUDED.more, hash = EXCLUDED.hash,
+          version = EXCLUDED.version
 """
 
 
@@ -25,5 +26,5 @@ def fill(conn: Connection, limit: int) -> int:
     rows = conn.execute(_DUE, (points.VERSION, limit)).fetchall()
     found = [(r["job_id"], points.points(r["text"]), r["hash"]) for r in rows]
     with conn.cursor() as cur:
-        cur.executemany(_SAVE, [(i, list(p.duties), list(p.asks), h, points.VERSION) for i, p, h in found])
+        cur.executemany(_SAVE, [(i, list(p.duties), list(p.asks), p.more, h, points.VERSION) for i, p, h in found])
     return len(rows)

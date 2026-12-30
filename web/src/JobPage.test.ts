@@ -21,6 +21,8 @@ test("the page gives the main points as plain text, and Apply goes to the employ
   expect(html.match(/href="https:\/\/x\.example\/7"/g)).toHaveLength(2);
   expect(html.match(/apply-button/g)).toHaveLength(2); // at the top and at the end
   expect(html).toContain("Opens x.example");
+  expect(page({ more_points: 4 })).toContain("4 more points in the full posting on x.example");
+  expect(page({ more_points: 1 })).toContain("1 more point in the full posting on x.example");
 });
 
 test("a job with no points keeps its facts and Apply, and one not read yet says so", () => {

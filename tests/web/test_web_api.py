@@ -100,8 +100,10 @@ def test_jobs_pages_follow_the_cursor_without_gaps_or_repeats(site):
         ({"country": "USA"}, "country must be a two-letter code"),
         ({"place": "new york"}, "place must be a country"),
         ({"place": "US-NY/<script>"}, "place must be a country"),
-        ({"place": ",".join(f"US-{s}" for s in ["NY", "CA", "TX", "WA", "MA", "IL", "CO", "GA", "FL", "PA", "OR"])},
-         "place takes at most 10"),
+        (
+            {"place": ",".join(f"US-{s}" for s in ["NY", "CA", "TX", "WA", "MA", "IL", "CO", "GA", "FL", "PA", "OR"])},
+            "place takes at most 10",
+        ),
         ({"salary_min": "-5"}, "salary_min must be between"),
         ({"deadline_within": "9999"}, "deadline_within must be between"),
         ({"hide_reposts": "maybe"}, "hide_reposts must be true or false"),
@@ -274,13 +276,14 @@ def test_responses_never_include_the_posting_text(site):
 
 def test_a_job_carries_its_main_points_and_none_when_there_are_none(site, pg):
     with pg.connect() as c:
-        c.execute("INSERT INTO job_points (job_id, duties, asks, hash, version) VALUES (%s, %s, %s, 'h', 1)",
+        c.execute("INSERT INTO job_points (job_id, duties, asks, more, hash, version) VALUES (%s, %s, %s, 4, 'h', 1)",
                   (site.ids["swe"], ["Build internal tools"], ["A degree or equal experience"]))  # fmt: skip
         c.commit()
     job = ok(site, f"/api/jobs/{site.ids['swe']}")
     assert job["duties"] == ["Build internal tools"] and job["asks"] == ["A degree or equal experience"]
+    assert job["more_points"] == 4
     other = ok(site, f"/api/jobs/{site.ids['ng']}")
-    assert other["duties"] == [] and other["asks"] == []
+    assert other["duties"] == [] and other["asks"] == [] and other["more_points"] == 0
 
 
 def test_the_web_role_cannot_read_posting_text(web_conn):

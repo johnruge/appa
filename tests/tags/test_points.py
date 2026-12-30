@@ -41,8 +41,8 @@ def test_a_posting_without_clear_sections_has_no_points():
 
 def test_points_are_quotes_never_the_posting():
     line = "Own the roadmap for every team and " + "work with partners across the whole company " * 9
-    got = points("Responsibilities:\n" + f"- {line}\n" * 1 + "\n".join(f"- {n} {line}" for n in range(20)))
-    assert len(got.duties) == MAX_POINTS
+    got = points("Responsibilities:\n" + "\n".join(f"- Task {line}{n}" for n in range(40)))
+    assert len(got.duties) == MAX_POINTS and got.more == 30
     assert all(len(d.split()) <= MAX_WORDS and d.endswith("\u2026") for d in got.duties)
     short = "Duties\n- Serve coffee to guests\n- Clean the bar each night\n- Open the shop on time"
     got = points(short)
@@ -55,6 +55,44 @@ def test_a_sentence_broken_over_lines_is_left_out():
         + "\nYour skills\nto join our network of experts\nQualifications\nA nursing license in good standing\nPay goes up to\n$50 per hour"
     )
     assert points(text).asks == ("A nursing license in good standing",)
+
+
+def test_a_bullet_broken_over_lines_is_put_back_together():
+    text = f"""{ABOUT}
+Responsibilities
+- Build the business case
+
+by turning data into decisions
+- Speak at events (
+Austin and Boston
+) and online
+- Keep the records in order.
+Requirements
+- A degree in a related field"""
+    got = points(text)
+    assert got.duties == (
+        "Build the business case by turning data into decisions",
+        "Speak at events (Austin and Boston) and online",
+        "Keep the records in order.",
+    )
+    assert got.asks == ("A degree in a related field",)
+
+
+def test_a_sentence_does_not_end_at_a_short_form():
+    lines = (
+        "Report to the Sr. Manager of Sales",
+        "Live near St. Louis or Chicago",
+        "Know a cloud (eg. Google or Amazon)",
+    )
+    assert points(f"{ABOUT}\nRequirements\n" + "\n".join(f"- {line}" for line in lines)).asks == lines
+
+
+def test_a_long_sentence_is_kept_whole_and_what_is_left_out_is_counted():
+    long = "Work with " + ", ".join(f"team {n}" for n in range(20)) + " to plan every release"
+    text = ABOUT * 9 + "\nDuties\n" + f"- {long}\n" + "\n".join(f"- Look after system number {n}" for n in range(12))
+    got = points(text)
+    assert got.duties[0] == long and len(got.duties) == MAX_POINTS and got.more == 3
+    assert points(POSTING).more == 0
 
 
 def test_pay_links_and_notices_are_not_points():

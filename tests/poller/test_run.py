@@ -423,6 +423,7 @@ def test_points_are_picked_for_public_jobs_entry_first_and_again_when_the_text_c
     sid = add_board(pg)
     about = "Acme makes software for hospitals. " * 20
     text = about + "\nResponsibilities\n- Help the team fix bugs\n"
+    long = about * 9 + "\nDuties\n" + "\n".join(f"- Look after system number {n}" for n in range(12))
     board.jobs["acme"] = [
         _posting("a.example", 1, "Senior Analyst", text),
         _posting("b.example", 2, "Analyst I", text),
@@ -448,6 +449,13 @@ def test_points_are_picked_for_public_jobs_entry_first_and_again_when_the_text_c
     clock.advance(minutes=2)
     assert poller.pick_points() == 1 and poller.pick_points() == 0
     assert picked()[ids["Analyst I"]] == ["Help the team write tests"]
+    with pg.connect() as c:
+        c.execute("UPDATE job_text SET text = %s, hash = 'long' WHERE job_id = %s", (long, ids["Analyst I"]))
+        c.commit()
+    clock.advance(minutes=2)
+    assert poller.pick_points() == 1
+    with pg.connect() as c:  # the page can say how many the posting has beyond these
+        assert c.execute("SELECT more FROM job_points WHERE job_id = %s", (ids["Analyst I"],)).fetchone()["more"] == 2
 
 
 def test_two_pollers_never_claim_the_same_queue_items(poller, pg, board, lst, clock):
