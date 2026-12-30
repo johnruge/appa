@@ -1,6 +1,7 @@
 """The match queue: write each public job's row for résumé matching (appa/match), then have the small language model
-read it. Both happen once, when a job's text arrives or changes. The words take under a millisecond; the model takes
-about a tenth of a second on the server, so it has a thread of its own and never holds up the other queues.
+read its title and its posting. All of it happens once, when a job's text arrives or changes. The words take under a
+millisecond; the model takes about a tenth of a second on the server, so it has a thread of its own and never holds up
+the other queues.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from psycopg import Connection
 from psycopg_pool import ConnectionPool
 
 from appa.match import board, words
-from appa.match.model import Model, reads
+from appa.match.model import TITLE_TOKENS, Model, reads
 
 # What a row is made from.
 _SOURCE = "md5(concat_ws(E'\\n', j.company, j.title, t.hash, p.version, p.hash))"
@@ -37,7 +38,8 @@ _SAVE = """
     ON CONFLICT (job_id) DO UPDATE
       SET kin = EXCLUDED.kin, terms = EXCLUDED.terms, counts = EXCLUDED.counts, source = EXCLUDED.source,
           version = EXCLUDED.version, changed_at = EXCLUDED.changed_at, reads = EXCLUDED.reads,
-          vec = CASE WHEN job_match.reads = EXCLUDED.reads THEN job_match.vec END
+          vec = CASE WHEN job_match.reads = EXCLUDED.reads THEN job_match.vec END,
+          title_vec = CASE WHEN job_match.kin = EXCLUDED.kin THEN job_match.title_vec END
 """
 # Copies of a posting (one per city) read the same: they take the numbers of the one that was read.
 _COPY = """
@@ -49,6 +51,16 @@ _UNREAD = f"""
     SELECT m.job_id, m.reads, j.title, p.duties, p.asks, left(t.text, {words.MAX_BODY}) AS text
     FROM (SELECT job_id, reads FROM job_match WHERE vec IS NULL ORDER BY job_id DESC LIMIT %s) m
     JOIN jobs j ON j.id = m.job_id LEFT JOIN job_text t ON t.job_id = j.id LEFT JOIN job_points p ON p.job_id = j.id
+"""
+
+_TITLES = """
+    SELECT m.job_id, j.title
+    FROM (SELECT job_id FROM job_match WHERE title_vec IS NULL ORDER BY job_id DESC LIMIT %s) m
+    JOIN jobs j ON j.id = m.job_id
+"""
+_SAVE_TITLE = """
+    UPDATE job_match m SET title_vec = %s, changed_at = clock_timestamp()
+    FROM jobs j WHERE m.job_id = ANY(%s) AND j.id = m.job_id AND j.title = %s AND m.title_vec IS NULL
 """
 
 
@@ -81,6 +93,21 @@ def forget(conn: Connection) -> int:
     return conn.execute(
         "DELETE FROM job_match m USING jobs j WHERE j.id = m.job_id AND (j.closed_at IS NOT NULL OR NOT j.public)"
     ).rowcount
+
+
+def read_titles(pool: ConnectionPool, model: Model, limit: int) -> int:
+    """Have the model read the titles of up to `limit` jobs it hasn't read, the newest first; returns how many. A title
+    is a few words, and many jobs share one, so this takes a small part of the time the postings do."""
+    with pool.connection() as conn:
+        rows = conn.execute(_TITLES, (limit,)).fetchall()
+    jobs: dict[str, list[int]] = {}
+    for r in rows:
+        jobs.setdefault(r["title"], []).append(r["job_id"])
+    if jobs:
+        vecs = model.jobs(list(jobs), TITLE_TOKENS)
+        with pool.connection() as conn, conn.cursor() as cur:
+            cur.executemany(_SAVE_TITLE, [(v, ids, t) for (t, ids), v in zip(jobs.items(), vecs, strict=True)])
+    return len(rows)
 
 
 def read(pool: ConnectionPool, model: Model, limit: int) -> int:

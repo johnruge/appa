@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -23,9 +23,9 @@ TOO_COMMON = 0.2  # a word in more of the jobs than this says nothing about whic
 FEW = 50  # ...unless that is only a handful of jobs
 MOST_WANTS = 5  # "data analyst, business analyst" is two
 LISTED = 300  # the best jobs that are shown
-WHY = 4  # words that say why a job is in the list...
-# ...and never these: they are rare enough to count, but tell the reader nothing.
-_DULL = frozenset("ran wrote write went moved mostly anything replaced computer science ms m b.s m.s b.a m.a".split())
+LIKE = 30  # the best matches by a first look: what they are called says what kind of job this person does...
+SHARED = 0.06  # ...going by the words that more than this share of them have...
+NAMES = 12  # ...the most telling ones only
 
 # Every job here is for people starting out, so the level in "entry level nurse" says less than the nurse: a title that
 # has it too comes a little higher. How each level is written, and how many of its words a title needs.
@@ -38,9 +38,16 @@ _IT = (
 )
 
 # How the parts add up (they are each 0 to 1). Measured in docs/matching.md.
-BOTH = {"words": 0.25, "meaning": 0.25, "title": 0.25, "wanted": 0.25}
-RESUME = {"words": 0.5, "meaning": 0.5}
-WANT = {"words": 0.25, "wanted": 0.25, "title": 0.5}
+FIRST = {"words": 0.25, "meaning": 0.25, "named": 0.5}  # the first look
+RESUME = {"words": 0.2, "meaning": 0.1, "named": 0.35, "alike": 0.35}
+WISH = {"title": 0.2, "wanted": 0.2, "wanted_named": 0.2}  # beside a résumé, which then counts the rest
+WANT = {"title": 0.25, "wanted": 0.5, "wanted_named": 0.25}  # no résumé
+BOTH = WISH | {name: share * (1 - sum(WISH.values())) for name, share in RESUME.items()}
+# A part that is missing leaves its share to the next best one that says the same.
+INSTEAD = {"named": "meaning", "meaning": "words", "wanted_named": "wanted", "wanted": "title"}
+# Beside the rest: a job that says it is for new graduates is a surer thing than one that doesn't say who it is for, and
+# an internship is mostly for people still studying. This only matters when someone looks at several levels at once.
+SUITS = {"new_grad": 0.05, "unconfirmed": -0.05, "mixed": -0.05, "intern": -0.1}
 
 
 @dataclass(frozen=True)
@@ -51,7 +58,8 @@ class Row:
     kin: int
     terms: bytes
     counts: bytes
-    vec: bytes | None
+    vec: bytes | None  # the model's numbers for the posting...
+    title_vec: bytes | None = None  # ...and for its title alone
 
 
 @dataclass(frozen=True)
@@ -59,10 +67,9 @@ class Asked:
     """What one person brings: their résumé's words, what they want, and the model's numbers for both."""
 
     words: dict[str, int]  # the résumé's words (stems) and how often each is used
-    wants: tuple[tuple[str, ...], ...]  # each thing they want, as stems
-    written: dict[str, str]  # each stem as they wrote the word
-    meaning: np.ndarray | None  # the résumé's DIM numbers
-    wanted: np.ndarray | None  # one row of DIM numbers for each want
+    meaning: np.ndarray | None = None  # the résumé's DIM numbers
+    wants: tuple[tuple[str, ...], ...] = ()  # each thing they want, as stems
+    wanted: np.ndarray | None = None  # one row of DIM numbers for each want
 
 
 @dataclass(frozen=True)
@@ -71,7 +78,6 @@ class Fit:
 
     job_id: int
     score: float
-    why: tuple[str, ...]  # the person's words the posting also has, strongest first
     copies: int  # the company's other postings with this title that also passed the filters
 
 
@@ -88,8 +94,11 @@ class _Block:
         used = (self.counts & words.MOST).astype(np.float32)
         ended = np.concatenate([used, np.zeros(1, used.dtype)])  # a job without words may start at the very end
         self.length = np.add.reduceat(ended, self.starts[:-1]) * (np.diff(self.starts) > 0)
-        self.vec = np.frombuffer(b"".join(r.vec or bytes(DIM) for r in rows), dtype=np.int8).reshape(-1, DIM)
-        self.norm = np.linalg.norm(self.vec.astype(np.float32), axis=1)  # 0: the model hasn't read it yet
+        self.vec, self.norm = _laid(r.vec for r in rows)
+        self.title_vec, self.title_norm = _laid(r.title_vec for r in rows)
+        at = np.flatnonzero(self.counts & words.IN_TITLE)
+        self.title_terms = self.terms[at]  # the words of the titles...
+        self.title_row = (np.searchsorted(self.starts, at, side="right") - 1).astype(np.int32)  # ...and whose they are
         self.live = np.ones(len(rows), dtype=bool)
         self.used, n = np.unique(self.terms, return_counts=True)  # each word...
         self.in_jobs = n.astype(np.int32)  # ...and how many live jobs have it
@@ -119,9 +128,16 @@ class _Block:
             Row(
                 int(self.ids[i]), int(self.kin[i]), self.terms[at[i] : at[i + 1]].tobytes(),
                 self.counts[at[i] : at[i + 1]].tobytes(), self.vec[i].tobytes() if self.norm[i] else None,
+                self.title_vec[i].tobytes() if self.title_norm[i] else None,
             )
             for i in np.flatnonzero(self.live)
         ]  # fmt: skip
+
+
+def _laid(vecs: Iterable[bytes | None]) -> tuple[np.ndarray, np.ndarray]:
+    """The model's numbers as rows, and each row's length: 0 where the model hasn't read it yet."""
+    rows = np.frombuffer(b"".join(v or bytes(DIM) for v in vecs), dtype=np.int8).reshape(-1, DIM)
+    return rows, np.linalg.norm(rows.astype(np.float32), axis=1)
 
 
 class Board:
@@ -177,37 +193,81 @@ class Board:
 
     # ---- scoring --------------------------------------------------------------------------------------------
 
-    def match(self, asked: Asked, allowed: np.ndarray, most: int = LISTED) -> list[Fit]:
-        """The best jobs for one person among `allowed` (job ids), best first, one for each company and title."""
+    def match(
+        self, asked: Asked, allowed: np.ndarray, suits: np.ndarray | None = None, most: int = LISTED
+    ) -> list[Fit]:
+        """The best jobs for one person among `allowed` (job ids, ascending), best first, one for each company and
+        title. `suits`: what to add to each of those jobs' scores. Which jobs are allowed doesn't change a score."""
         blocks = self._blocks
-        keep = [b.live & np.isin(b.ids, allowed) for b in blocks]
-        if not any(k.any() for k in keep):
+        ids = np.concatenate([np.zeros(0, np.int64), *(b.ids for b in blocks)])
+        live = np.concatenate([np.zeros(0, bool), *(b.live for b in blocks)])
+        chosen = live & np.isin(ids, allowed)
+        if not chosen.any():
             return []
+        kin = np.concatenate([b.kin for b in blocks])
         want = dict.fromkeys((t for w in asked.wants for t in _parted(w)[0]), 1)
         hits = _Hits(blocks, asked.words or want, {*want, *(w for names, _ in LEVELS for w in names)})
         parts = {"words": hits.bm25()}
         if asked.wants:
             parts["title"] = hits.in_titles(asked.wants)
-        if asked.meaning is not None:
-            parts["meaning"] = _near(blocks, asked.meaning[None])
-        if asked.wanted is not None and len(asked.wanted):
-            parts["wanted"] = _near(blocks, asked.wanted)
-        shares = WANT if not asked.words else BOTH if asked.wants else RESUME
-        chosen = np.concatenate(keep)
-        score = _sum(parts, shares, chosen, np.concatenate([b.live for b in blocks]))
+        for name, vec, norm, person in (
+            ("meaning", "vec", "norm", None if asked.meaning is None else asked.meaning[None]),
+            ("named", "title_vec", "title_norm", None if asked.meaning is None else asked.meaning[None]),
+            ("wanted", "vec", "norm", asked.wanted),
+            ("wanted_named", "title_vec", "title_norm", asked.wanted),
+        ):
+            if person is not None and len(person):
+                parts[name] = _near([(getattr(b, vec), getattr(b, norm)) for b in blocks], person)
+        parts = _scaled(parts, live)
+        if not asked.words:
+            parts.setdefault("wanted", parts["words"])  # without the model, the wish's words in the posting's text
+        else:
+            first = _sum(parts, FIRST)
+            like, _ = _best(first, kin, ids, np.flatnonzero(live & (first > 0)), LIKE)
+            parts["alike"] = _alike(blocks, like, first[like])
+        score = _sum(parts, WANT if not asked.words else BOTH if asked.wants else RESUME)
+        fits = np.flatnonzero(chosen & (score > 0))
+        if suits is not None:
+            score[fits] += suits[np.searchsorted(allowed, ids[fits])]
+        best, copies = _best(score, kin, ids, fits, most)
+        return [Fit(int(ids[i]), round(float(score[i]), 4), int(n) - 1) for i, n in zip(best, copies, strict=True)]
 
-        ids = np.concatenate([b.ids for b in blocks])
-        kin = np.concatenate([b.kin for b in blocks])
-        at = np.flatnonzero(chosen & (score > 0))
-        at = at[np.lexsort((-ids[at], -score[at]))]  # best first; of two alike, the newer
-        _, first, size = np.unique(kin[at], return_index=True, return_counts=True)
-        order = np.argsort(first)[:most]
-        best = at[first[order]]
-        why = hits.why(best, asked.written)
-        return [
-            Fit(int(ids[i]), round(float(score[i]), 4), w, int(n) - 1)
-            for i, w, n in zip(best, why, size[order], strict=True)
-        ]
+
+def _best(
+    score: np.ndarray, kin: np.ndarray, ids: np.ndarray, among: np.ndarray, most: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """The `most` best of these jobs, best first (of two alike, the newer), one for each company and title, and how many
+    each stands for."""
+    at = among[np.lexsort((-ids[among], -score[among]))]
+    _, first, size = np.unique(kin[at], return_index=True, return_counts=True)
+    order = np.argsort(first)[:most]
+    return at[first[order]], size[order]
+
+
+def _alike(blocks: Sequence[_Block], like: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """How much each job's title has of what the jobs in `like` are called: the words many of them share, counting the
+    more the rarer they are in titles. Someone whose best matches are nearly all "Forward Deployed Engineer" is one."""
+    term = np.concatenate([b.title_terms for b in blocks])
+    offset = np.cumsum([0, *(len(b.ids) for b in blocks)])
+    row = np.concatenate([b.title_row + at for b, at in zip(blocks, offset, strict=False)])
+    live = np.concatenate([b.live for b in blocks])
+    term, row = term[live[row]], row[live[row]]
+    out = np.zeros(offset[-1])
+    share = np.zeros(offset[-1])
+    share[like] = weight / max(weight.sum(), 1e-9)
+    theirs = share[row] > 0
+    if not theirs.any():
+        return out
+    known, word = np.unique(term[theirs], return_inverse=True)
+    shared = np.bincount(word, share[row[theirs]])
+    at = np.minimum(np.searchsorted(known, term), len(known) - 1)
+    has = known[at] == term
+    usual = np.bincount(at[has], minlength=len(known)) / live.sum()
+    worth = np.where(shared > SHARED, shared * np.maximum(np.log(shared / usual), 0), 0)
+    if len(worth) > NAMES:
+        worth[np.argsort(-worth)[NAMES:]] = 0
+    out = np.bincount(row[has], worth[at[has]], minlength=len(out))
+    return out / out.max() if out.max() > 0 else out
 
 
 class _Hits:
@@ -262,24 +322,6 @@ class _Hits:
         """For each job, what the words in its title are worth together."""
         return np.bincount(self.job[self.title], worth[self.word[self.title]], minlength=len(self.length))
 
-    def why(self, jobs: np.ndarray, written: dict[str, str]) -> list[tuple[str, ...]]:
-        """For each of these jobs, the person's words that brought it up most."""
-        value = (self.weight * self.rare)[self.word] * self.pull
-        mine = np.isin(self.job, jobs) & (value > 0)
-        by_job: dict[int, list[tuple[float, str]]] = {}
-        for job, word, v in zip(self.job[mine].tolist(), self.word[mine].tolist(), value[mine].tolist(), strict=True):
-            by_job.setdefault(job, []).append((-v, written[self.names[word]]))
-        out = []
-        for job in jobs.tolist():
-            told: list[str] = []
-            for _, word in sorted(by_job.get(job, ())):
-                low = word.lower()
-                if low in _DULL or any(low in t.lower() or t.lower() in low for t in told):
-                    continue  # not both "CI/CD" and "CD"
-                told.append(word)
-            out.append(tuple(told[:WHY]))
-        return out
-
 
 def _found(blocks: Iterable[_Block], names: list[str]) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """Every use of `names` (stems) in the live jobs, a block at a time: which job (counted over all blocks), which
@@ -311,35 +353,43 @@ def _weights(uses: Sequence[int], rare: np.ndarray) -> np.ndarray:
     return out
 
 
-def _near(blocks: Iterable[_Block], asked: np.ndarray) -> np.ndarray:
-    """How close each job is to the nearest of `asked` (-1 to 1); not a number where the model hasn't read the job."""
+def _near(rows: Iterable[tuple[np.ndarray, np.ndarray]], asked: np.ndarray) -> np.ndarray:
+    """How close each job is to the nearest of `asked` (-1 to 1); not a number where the model hasn't read the job.
+    `rows`: the jobs' numbers and their lengths, a block at a time."""
     out = []
-    for b in blocks:
+    for vec, norm in rows:
         with np.errstate(invalid="ignore", divide="ignore"):
-            out.append((b.vec.astype(np.float32) @ asked.T).max(axis=1) / b.norm)
+            out.append((vec.astype(np.float32) @ asked.T).max(axis=1) / norm)
     return np.concatenate(out)
 
 
-def _sum(parts: dict[str, np.ndarray], shares: dict[str, float], chosen: np.ndarray, live: np.ndarray) -> np.ndarray:
-    """The parts put on one scale (the best of the chosen jobs is 1) and added up. A part that is missing, for every job
-    (no model) or for one (the model hasn't read it yet), leaves its share to the words that say the same."""
-    scaled = {}
+def _scaled(parts: dict[str, np.ndarray], live: np.ndarray) -> dict[str, np.ndarray]:
+    """The parts on one scale: the best live job is 1. Even unrelated texts are somewhat close in meaning, so there the
+    usual job is 0."""
+    out = {}
     for name, value in parts.items():
-        if name in ("meaning", "wanted"):  # even unrelated texts are somewhat close: the usual job is 0
-            known = live & np.isfinite(value)
-            usual = value[known].mean() if known.any() else 0.0
-        else:
-            usual = 0.0
-        top = np.nanmax(np.where(chosen & np.isfinite(value), value, -np.inf))
-        scaled[name] = np.clip((value - usual) / (top - usual), 0, 1) if top > usual else np.zeros(len(value))
-        if name == "title":
-            scaled[name] = value  # already a share of the title
-        scaled[name] = np.where(np.isfinite(value), scaled[name], np.nan)
-    total = np.zeros(len(chosen))
+        known = live & np.isfinite(value)
+        if name == "title" or not known.any():  # already a share of the title
+            out[name] = value
+            continue
+        usual = 0.0 if name == "words" else value[known].mean()
+        top = value[known].max()
+        out[name] = np.clip((value - usual) / (top - usual), 0, 1) if top > usual else value * 0
+    return out
+
+
+def _sum(parts: dict[str, np.ndarray], shares: dict[str, float]) -> np.ndarray:
+    """The parts added up. One that is missing, for every job (no model) or for one (the model hasn't read it yet), is
+    replaced by the one INSTEAD names."""
+    total = np.zeros(len(next(iter(parts.values()))))
     for name, share in shares.items():
-        instead = scaled["title" if name == "wanted" else "words"]
-        value = scaled.get(name, instead)
-        total += share * np.where(np.isfinite(value), value, instead)
+        value = parts.get(name)
+        while value is None or not np.isfinite(value).all():
+            name = INSTEAD[name]
+            other = parts.get(name)
+            if other is not None:
+                value = other if value is None else np.where(np.isfinite(value), value, other)
+        total += share * value
     return total
 
 
@@ -364,18 +414,26 @@ def _parted(want: Sequence[str]) -> tuple[list[str], list[tuple[tuple[str, ...],
     return (list(dict.fromkeys(main)), levels) if main else (list(dict.fromkeys(want)), [])
 
 
-def ask(resume: str, want: str, model: Model | None) -> Asked:
-    """Read what the person brought."""
-    kinds = wants(want)
+def person(resume: str, model: Model | None) -> Asked:
+    """Read a résumé."""
     lines = [line if line.endswith((".", ":")) else line + "." for line in map(str.strip, resume.split("\n")) if line]
     mine = words.asked(resume)
-    return Asked(
-        words=mine,
-        written=dict(reversed(words.written("\n".join([resume, *kinds])))),  # a word's first use is kept
+    return Asked(words=mine, meaning=model.ask(" ".join(lines)) if model and mine else None)
+
+
+def wishing(asked: Asked, want: str, model: Model | None) -> Asked:
+    """The same person, wanting this."""
+    kinds = wants(want)
+    return replace(
+        asked,
         wants=tuple(tuple(words.words(k)) for k in kinds),  # "entry level data entry" has a word twice
-        meaning=model.ask(" ".join(lines)) if model and mine else None,
         wanted=np.stack([model.ask(k) for k in kinds]) if model and kinds else None,
     )
+
+
+def ask(resume: str, want: str, model: Model | None) -> Asked:
+    """Read what the person brought."""
+    return wishing(person(resume, model), want, model)
 
 
 def job_row(job_id: int, company: str, title: str, points: list[str], body: str) -> tuple[Row, str]:
@@ -384,4 +442,4 @@ def job_row(job_id: int, company: str, title: str, points: list[str], body: str)
     return Row(job_id, words.kin(company, title), terms, counts, None), reads(title, points, body)
 
 
-__all__ = ["Asked", "Board", "Fit", "Row", "ask", "job_row", "unit", "wants"]
+__all__ = ["SUITS", "Asked", "Board", "Fit", "Row", "ask", "job_row", "person", "unit", "wants", "wishing"]

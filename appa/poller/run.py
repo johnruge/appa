@@ -378,7 +378,12 @@ class Poller:
             self._matched_at = now if done < self.settings.match_batch else None
             if done == self.settings.match_batch:
                 return done  # every job gets its words before the slow part: the website waits for them
-        return done + (matching.read(self.pool, reader, self.settings.read_batch) if reader else 0)
+        if reader is None:
+            return done
+        titles = matching.read_titles(self.pool, reader, self.settings.title_batch)
+        if titles == self.settings.title_batch:
+            return done + titles  # they are quick and say the most, so all of them come before the postings
+        return done + titles + matching.read(self.pool, reader, self.settings.read_batch)
 
     def _match_loop(self, stop: threading.Event) -> None:
         """Keep the matching rows up to date until told to stop. The model needs a lot of the processor, so this has a

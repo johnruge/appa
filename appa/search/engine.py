@@ -288,14 +288,20 @@ def find(conn, query: Query) -> Page:
 # ---- for résumé matching (appa/web/matching.py) ---------------------------------------------------------------------
 
 
-def matching_ids(conn, query: Query) -> tuple[bytes | None, Reading]:
-    """The ids of every public job matching the query, packed 8 bytes each (int8send): there are tens of thousands."""
+def matching_ids(conn, query: Query, levels: list[str]) -> tuple[bytes | None, bytes | None, Reading]:
+    """Every public job matching the query, as there are tens of thousands: their ids, ascending and packed 8 bytes each
+    (int8send), and beside them each one's place in `levels`, from 1, or 0 for another level (int2send)."""
     with conn.transaction():
         reading, fuzzy = _plan(conn, query)
         where = _conditions(query, reading, fuzzy)
-        q = sql.SQL("SELECT string_agg(int8send(id), ''::bytea ORDER BY id) AS ids FROM jobs WHERE {}")
-        row = conn.execute(q.format(where.as_sql()), where.params).fetchone()
-    return row["ids"], reading
+        q = sql.SQL("""
+            SELECT string_agg(int8send(id), ''::bytea ORDER BY id) AS ids,
+              string_agg(int2send(coalesce(array_position(%s::text[], level), 0)::int2), ''::bytea ORDER BY id)
+                AS levels
+            FROM jobs WHERE {}
+        """)
+        row = conn.execute(q.format(where.as_sql()), [levels, *where.params]).fetchone()
+    return row["ids"], row["levels"], reading
 
 
 def by_ids(conn, ids: list[int]) -> list[dict]:

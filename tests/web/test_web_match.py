@@ -51,12 +51,12 @@ def match(site, monkeypatch):
     return ask
 
 
-def test_the_best_job_comes_first_and_says_why(match):
+def test_the_best_job_comes_first(match):
     r = match()
     assert r.status_code == 200
     got = r.json()
     first = got["jobs"][0]
-    assert first["id"] == match.site.ids["swe"] and "vLLM" in first["why"] and first["copies"] == 0
+    assert first["id"] == match.site.ids["swe"] and first["copies"] == 0 and "why" not in first
     assert got["total_estimate"] == len(got["jobs"]) and got["reading"]["q"] == ""
     assert first["title"] == "Software Engineer I" and first["url"].startswith("https://")
 
@@ -130,7 +130,7 @@ def test_nothing_of_the_resume_is_kept_or_logged(match, caplog, monkeypatch):
     assert "SECRET-RESUME" not in caplog.text and "SECRET-WISH" not in caplog.text
     assert MARKER not in r.text
     held = [value for cache in (matching._people, matching._lists) for _, value in cache._kept.values()]
-    assert len(held) == 2 and "vLLM" in repr(held) and "language models with" not in repr(held)  # words, not the text...
+    assert len(held) == 2 and "vllm" in repr(held) and "language models with" not in repr(held)  # words, not the text...
     later = matching.time.monotonic() + matching.RECENT + 1
     monkeypatch.setattr(matching.time, "monotonic", lambda: later)
     matching.forget_old()  # ...and those go by themselves
