@@ -60,9 +60,8 @@ test("resetting one filter leaves the others", () => {
   expect(cleared(f, "window")).toEqual({ ...f, window: "90d" });
 });
 
-test("dates and amounts only an address can give still show as the choice that is on", () => {
+test("dates only an address can give still show as the choice that is on", () => {
   expect(choices(bar("?window=2026-12-01..2026-12-20", { start: "window" }))[0]).toBe("*Dec 1, 2026 to Dec 20, 2026");
-  expect(choices(bar("?salary_min=85000", { start: "pay" })).slice(0, 2)).toEqual(["Any pay", "*$85,000+ a year"]);
   expect(bar("", { start: "window" })).not.toContain('type="date"');
   expect(["7d", "2026-11", "2026-12-20"].map(windowName)).toEqual(["Last 7 days", "November 2026", "Dec 20, 2026"]);
 });
@@ -73,10 +72,27 @@ test("filters only an address can set can be taken off", () => {
   expect(html).toContain("Closes within 7 days ×");
 });
 
-test("the location list has the usual places and any other that is picked", () => {
+test("when a job dropped runs from any time to one month", () => {
+  const html = bar("", { start: "window" });
+  expect(choices(html)).toEqual(["Any time", "Last 24 hours", "Last 3 days", "This week", "This month", "*Last 3 months"]);
+  expect(html.indexOf("A specific month…")).toBeGreaterThan(html.indexOf("Last 3 months</span>"));
+  const month = lastMonths(new Date().toISOString().slice(0, 7), 4)[3]!;
+  const chosen = bar(`?window=${month}`, { start: "window" });
+  expect(choices(chosen).filter((c) => c.startsWith("*"))).toEqual([]);
+  expect(chosen).toMatch(/aria-label="A specific month"[^>]*checked/);
+});
+
+test("the location list is a box to type in and the places that are picked", () => {
   const places = [{ place: "US", jobs: 900 }, { place: "US-NY/New York", jobs: 250 }, { place: "GB", jobs: 60 }];
-  expect(choices(bar("?place=US-NY/New%20York,GB", { start: "place", places }))).toEqual(["*New York, NY", "United States", "*United Kingdom"]);
-  expect(choices(bar("?country=CA", { start: "place", places }))[0]).toBe("*Canada");
+  expect(choices(bar("", { start: "place", places }))).toEqual([]);
+  expect(choices(bar("?place=US-NY/New%20York,GB", { start: "place", places }))).toEqual(["*New York, NY", "*United Kingdom"]);
+  expect(choices(bar("?country=CA", { start: "place", places }))).toEqual(["*Canada"]);
+});
+
+test("pay is an amount to type or step, and its button stays while its list is open", () => {
+  expect(bar("?salary_min=85000", { start: "pay" })).toContain('value="85,000"');
+  expect(bar("", { start: "pay" })).toContain('placeholder="Any"');
+  expect(buttons("")).not.toContain("Pay");
 });
 
 test("the month picker lists this month and the ones before it, across a new year", () => {

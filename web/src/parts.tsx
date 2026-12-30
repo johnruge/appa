@@ -50,3 +50,10 @@ export function Freshness() {
   const read = stats.last_read_at ? ` · updated ${ago(stats.last_read_at)}` : "";
   return <>{`${stats.jobs_live.toLocaleString("en-US")} open jobs · ${stats.new_today.toLocaleString("en-US")} new today${read}`}</>;
 }
+
+const LINES = { arrow: "M2 4l4 4 4-4", cross: "M2 2l8 8M10 2l-8 8", minus: "M2 6h8", plus: "M2 6h8M6 2v8" };
+
+/** A small line drawing on a button, in the button's own color. */
+export function Icon({ name }: { name: keyof typeof LINES }) {
+  return <svg className={`icon ${name}`} viewBox="0 0 12 12" aria-hidden="true"><path d={LINES[name]} /></svg>;
+}

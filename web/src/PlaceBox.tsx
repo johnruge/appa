@@ -13,7 +13,7 @@ export function PlaceBox({ places, chosen, onAdd }: Props) {
   const list = useId();
   const options = useMemo(() => suggest(places, text, chosen), [places, text, chosen]);
   const full = chosen.length >= MAX_PLACES;
-  const shown = open && !full && places.length > 0 && text.trim() !== ""; // before that, the usual places are listed under the box
+  const shown = open && !full && places.length > 0 && text.trim() !== ""
 
   function pick(p: Place) {
     onAdd(p.place);
