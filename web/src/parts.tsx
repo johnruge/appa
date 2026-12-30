@@ -27,22 +27,6 @@ export function Chip({ on, onClick, children, count, label }: {
   );
 }
 
-/** A quote from a posting. React escapes it, so nothing in a posting can run. */
-export function Quote({ text }: { text: string }) {
-  const [open, setOpen] = useState(false);
-  const long = text.length > 260 || text.split("\n").length > 4;
-  return (
-    <>
-      <blockquote className={long && !open ? "short" : undefined}>{text}</blockquote>
-      {long && (
-        <button type="button" className="small" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "Show less" : "Show all"}
-        </button>
-      )}
-    </>
-  );
-}
-
 /** The reposted, closed and close-match marks after a title. */
 export function Badges({ reposted, closed, closeMatch }: { reposted: boolean; closed: boolean; closeMatch?: boolean }) {
   return (

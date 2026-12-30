@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from appa import feeds
 from appa.feeds import FeedOptions, Listing
-from appa.poller import checks, describe, limits, save, sources, tagging
+from appa.poller import checks, describe, limits, pointing, save, sources, tagging
 from appa.poller.config import CAP_MARGIN, READ_CAPS, Settings
 from appa.sources import http
 
@@ -132,6 +132,7 @@ class Poller:
         self.limiter = limits.Limiter(self.pool, self.settings)
         self.transport = limits.install(self.limiter)
         self._words_at: datetime | None = None
+        self._points_done_at: datetime | None = None
 
     def close(self) -> None:
         """Put the HTTP transport back and close the pool."""
@@ -325,9 +326,20 @@ class Poller:
         with self.pool.connection() as conn:
             return tagging.retag(conn, self.settings.retag_batch)
 
+    def pick_points(self) -> int:
+        """Pick the main points of one batch of postings; returns how many. Finding out that none is left reads the
+        whole jobs table, so after a batch that isn't full it rests for `points_rest`."""
+        now = self.clock()
+        if self._points_done_at and now - self._points_done_at < self.settings.points_rest:
+            return 0
+        with self.pool.connection() as conn:
+            done = pointing.fill(conn, self.settings.points_batch)
+        self._points_done_at = now if done < self.settings.points_batch else None
+        return done
+
     def work_queues(self) -> int:
-        """One pass of the text and re-tag queues; returns how many jobs it moved on."""
-        return _quietly(self.describe_queue, 0) + _quietly(self.retag, 0)
+        """One pass of the text, points and re-tag queues; returns how many jobs it moved on."""
+        return _quietly(self.describe_queue, 0) + _quietly(self.pick_points, 0) + _quietly(self.retag, 0)
 
     def _queue_loop(self, stop: threading.Event) -> None:
         """Work the queues until told to stop, resting only when a pass gets nothing done."""

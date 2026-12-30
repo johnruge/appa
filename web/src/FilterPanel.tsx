@@ -1,5 +1,6 @@
-// The filters: one bar that shows only the filters in use, and rows of toggle chips that fold away.
-import { type FormEvent, type ReactNode, useState } from "react";
+// The filters as one sentence: "New grad and entry-level jobs in any field, anywhere, dropped in the last 3 months."
+// Each underlined part opens its own choices under the sentence, one kind at a time, so nobody meets every filter at once.
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Facets, Level } from "./api.ts";
 import {
   changed, DEFAULT_WINDOW, DEFAULTS, FAMILIES, type Filters, isDay, isMonth, isRange, JOB_TYPES, LEVELS, openToAll, SPONSORSHIP,
@@ -12,13 +13,25 @@ import { Chip } from "./parts.tsx";
 import { PlaceBox } from "./PlaceBox.tsx";
 import { countryName, type Place, placeName } from "./places.ts";
 
-type Props = {
-  filters: Filters;
-  facets: Facets | null;
-  places?: Place[]; // for the location box's suggestions
-  set: (next: Filters) => void;
-  startOpen?: boolean;
-};
+export type Kind = "level" | "field" | "place" | "window" | "visa" | "workplace" | "type" | "pay" | "citizenship";
+
+const KINDS: { kind: Kind; label: string }[] = [
+  { kind: "level", label: "Level" },
+  { kind: "field", label: "Field" },
+  { kind: "place", label: "Location" },
+  { kind: "window", label: "Dropped" },
+  { kind: "visa", label: "Visa" },
+  { kind: "workplace", label: "Workplace" },
+  { kind: "type", label: "Job type" },
+  { kind: "pay", label: "Pay" },
+  { kind: "citizenship", label: "Citizenship" },
+];
+
+// The fields with the most new-grad and entry jobs: these show first, and the rest are one tap away.
+const FIRST_FIELDS: readonly string[] = [
+  "software", "data_ml", "engineering", "sales", "marketing", "customer_support", "operations", "finance_accounting", "healthcare",
+  "trades_manufacturing",
+];
 
 const WINDOW_CHOICES = [
   { value: "1d", label: "24 hours" },
@@ -28,18 +41,8 @@ const WINDOW_CHOICES = [
   { value: "90d", label: "3 months" },
   { value: "all", label: "Any time" },
 ];
-const OPEN_KEY = "appa.filters.open"; // whether the person left the filter rows open
 
-/** Whether the filter rows are open: open unless the person hid them last time. */
-function wasOpen(): boolean {
-  try {
-    return localStorage.getItem(OPEN_KEY) !== "0";
-  } catch {
-    return true; // storage can be blocked; open is the default
-  }
-}
-
-/** The window in words: "last 3 months", "in November 2026", "on Dec 20, 2026". */
+/** The window in words: "in the last 3 months", "in November 2026", "on Dec 20, 2026". */
 export function windowName(window: string): string {
   if (isMonth(window)) return `in ${monthName(window)}`;
   if (isDay(window)) return `on ${formatDay(window)}`;
@@ -54,86 +57,154 @@ export function windowName(window: string): string {
   return days[window] ? `in the last ${days[window]}` : "";
 }
 
-type InUse = { label: string; without: Filters };
+const LEVEL_WORDS: Record<Level, string> = {
+  new_grad: "new grad", entry: "entry-level", intern: "intern", mid: "mid-level", senior: "senior", unconfirmed: "unconfirmed-level",
+  mixed: "mixed-level", any: "any-level",
+};
 
-/** The filters in use, each with what the filters become when it is taken off. */
-export function inUse(f: Filters): InUse[] {
-  const out: InUse[] = [];
-  const add = (label: string, without: Partial<Filters>) => out.push({ label, without: { ...f, ...without } });
-  for (const l of f.levels) add(LEVEL_NAMES[l], { levels: f.levels.filter((x) => x !== l) });
-  if (f.window !== "all") add(`Dropped ${windowName(f.window)}`, { window: "all" });
-  for (const v of f.sponsorship) add(v === "unknown" ? "Visa: not stated" : sponsorshipName(v), { sponsorship: f.sponsorship.filter((x) => x !== v) });
-  if (openToAll(f)) {
-    add("Open to all", { citizenship: "", clearance: "" });
-  } else {
-    if (f.citizenship === "required") add("U.S. citizenship required", { citizenship: "" });
-    if (f.citizenship === "not_mentioned") add("No citizenship rule", { citizenship: "" });
-    if (f.clearance === "required") add("Clearance required", { clearance: "" });
-    if (f.clearance === "not_mentioned") add("No clearance rule", { clearance: "" });
-  }
-  for (const v of f.workplace) add(workplaceName(v), { workplace: f.workplace.filter((x) => x !== v) });
-  for (const v of f.jobType) add(jobTypeName(v), { jobType: f.jobType.filter((x) => x !== v) });
-  for (const v of f.family) add(familyName(v), { family: f.family.filter((x) => x !== v) });
-  if (f.salaryMin !== null) add(`At least $${f.salaryMin.toLocaleString("en-US")} a year`, { salaryMin: null });
-  if (f.deadlineWithin !== null) add(`Closes within ${f.deadlineWithin} days`, { deadlineWithin: null });
-  if (f.hideReposts) add("No reposts", { hideReposts: false });
-  for (const p of f.place) add(placeName(p), { place: f.place.filter((x) => x !== p) });
-  if (f.region) add(placeName(`US-${f.region}`), { region: "", country: "" });
-  else if (f.country) add(countryName(f.country), { country: "" });
+/** Words as a list in a sentence, cut after two: "a", "a and b", "a, b and 3 more". */
+function listed(words: string[], and = "and"): string {
+  if (words.length <= 2) return words.join(` ${and} `);
+  return words.length === 3 ? `${words[0]}, ${words[1]} ${and} ${words[2]}` : `${words[0]}, ${words[1]} ${and} ${words.length - 2} more`;
+}
+
+export type Part = { kind: Kind; words: string; before: string };
+
+/** The view as a sentence. The first four parts are always there; the others only when that filter is on. */
+export function sentence(f: Filters): Part[] {
+  const places = [...f.place.map(placeName), ...(f.region ? [placeName(`US-${f.region}`)] : f.country ? [countryName(f.country)] : [])];
+  const out: Part[] = [
+    { kind: "level", before: "", words: f.levels.length ? capital(listed(f.levels.map((l) => LEVEL_WORDS[l]))) : "All" },
+    { kind: "field", before: " jobs in ", words: f.family.length ? listed(f.family.map((v) => familyName(v).toLowerCase())) : "any field" },
+    places.length
+      ? { kind: "place", before: ", in ", words: listed(places, "or") }
+      : { kind: "place", before: ", ", words: "anywhere" },
+    { kind: "window", before: ", dropped ", words: windowName(f.window) },
+  ];
+  const add = (kind: Kind, words: string) => words && out.push({ kind, before: ", ", words });
+  add("visa", listed(f.sponsorship.map((v) => (v === "unknown" ? "visa not stated" : lower(sponsorshipName(v)))), "or"));
+  add("workplace", listed(f.workplace.map((v) => (v === "unknown" ? "workplace not stated" : workplaceName(v).toLowerCase())), "or"));
+  add("type", listed(f.jobType.map((v) => (v === "unknown" ? "job type not stated" : jobTypeName(v).toLowerCase())), "or"));
+  add("pay", f.salaryMin === null ? "" : `$${f.salaryMin.toLocaleString("en-US")}+ a year`);
+  add("citizenship", openToAll(f) ? "open to all citizenships" : listed([
+    f.citizenship === "required" ? "U.S. citizenship required" : f.citizenship === "not_mentioned" ? "no citizenship rule" : "",
+    f.clearance === "required" ? "clearance required" : f.clearance === "not_mentioned" ? "no clearance rule" : "",
+  ].filter(Boolean)));
   return out;
 }
 
-/** The filter bar and, when open, the filter rows under it. */
-export function FilterPanel({ filters: f, facets, places = [], set, startOpen }: Props) {
-  const count = (facet: keyof Facets, value: string) => formatCount(facets?.[facet]?.[value]);
-  const [open, setOpen] = useState(() => startOpen ?? wasOpen());
-  // Read once: if open followed the picks, taking off the last field would fold the list mid-click.
-  const [familyOpen] = useState(() => f.family.length > 0);
-  const used = inUse(f);
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
-  function flip() {
-    setOpen(!open);
-    try {
-      localStorage.setItem(OPEN_KEY, open ? "0" : "1");
-    } catch {
-      // storage can be blocked; the choice just isn't kept
-    }
-  }
+type Props = {
+  filters: Filters;
+  facets: Facets | null;
+  places?: Place[]; // for the location box's suggestions
+  set: (next: Filters) => void;
+  start?: Kind; // the kind that is open at first; none unless a test asks
+};
+
+/** The sentence, and under it the choices for the part that is open. Nothing is open at first. */
+export function FilterPanel({ filters: f, facets, places = [], set, start }: Props) {
+  const [open, setOpen] = useState<Kind | null>(start ?? null);
+  const more = useRef<HTMLButtonElement>(null);
+  const flip = (kind: Kind) => setOpen(open === kind ? null : kind);
+  const used = new Set(sentence(f).slice(4).map((p) => p.kind));
+
+  // Escape closes the choices from anywhere in them, and puts the focus back where they are opened.
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: KeyboardEvent) => {
+      const at = document.activeElement; // the body when nothing has focus: Safari doesn't focus a clicked button
+      if (e.key !== "Escape" || e.defaultPrevented || !(at === document.body || box.current?.contains(at))) return;
+      setOpen(null);
+      more.current?.focus();
+    };
+    document.addEventListener("keydown", close);
+    return () => document.removeEventListener("keydown", close);
+  }, [open]);
 
   return (
-    <section className="filter-box" aria-label="Filters">
-      <div className="filter-bar">
-        <button type="button" className="toggle" aria-expanded={open} aria-controls="filter-rows" onClick={flip}>
-          {open ? "Hide filters" : "Show filters"}
+    <section ref={box} className="filter-box" aria-label="Filters">
+      <p className="sentence">
+        {sentence(f).map((part) => (
+          <span key={part.kind}>
+            {part.before}
+            <button type="button" className="word" aria-expanded={open === part.kind} aria-controls="filter-choices"
+              title={`Change: ${KINDS.find((k) => k.kind === part.kind)?.label.toLowerCase()}`} onClick={() => flip(part.kind)}>
+              {part.words}
+            </button>
+          </span>
+        ))}
+        .
+      </p>
+      <p className="filter-bar">
+        <button ref={more} type="button" aria-expanded={open !== null} aria-controls="filter-choices" onClick={() => setOpen(open ? null : "visa")}>
+          {open ? "Done" : "More filters"}
         </button>
-        {!open && (
-          <ul className="in-use" aria-label="Filters in use">
-            {used.length === 0 && <li className="small">every job</li>}
-            {used.map((u) => (
-              <li key={u.label}>
-                <Chip on onClick={() => set(u.without)} label={`Remove the filter: ${u.label}`}>{`${u.label} ×`}</Chip>
-              </li>
-            ))}
-          </ul>
-        )}
         {changed(f) && (
-          <button type="button" className="reset" onClick={() => set({ ...DEFAULTS, q: f.q, levelWords: f.levelWords })}>
-            Reset
-          </button>
+          <button type="button" className="reset" onClick={() => set({ ...DEFAULTS, q: f.q, levelWords: f.levelWords })}>Reset</button>
         )}
-      </div>
-      {open && <dl id="filter-rows" className="filters">
-        <Row label="Level">
-          {LEVELS.map((level: Level) => (
-            <Chip key={level} on={f.levels.includes(level)} count={count("level", level)}
-              onClick={() => set({ ...f, levels: toggle(f.levels, level) })}>
-              {LEVEL_NAMES[level]}
-            </Chip>
-          ))}
-          {f.levels.length === 0 && <span className="small">every level</span>}
-        </Row>
+        {/* Only an address can ask for these two, so all there is to do is take them off. */}
+        {f.deadlineWithin !== null && <Chip on onClick={() => set({ ...f, deadlineWithin: null })}>{`Closes within ${f.deadlineWithin} days ×`}</Chip>}
+        {f.hideReposts && <Chip on onClick={() => set({ ...f, hideReposts: false })}>No reposts ×</Chip>}
+      </p>
+      {open && (
+        <div id="filter-choices" className="choices">
+          <div className="kinds" role="group" aria-label="Kinds of filter">
+            {KINDS.map(({ kind, label }) => (
+              <button key={kind} type="button" aria-pressed={open === kind} onClick={() => setOpen(kind)}>
+                {label}
+                {used.has(kind) && <span className="dot" aria-label=" (in use)" role="img" />}
+              </button>
+            ))}
+          </div>
+          <div className="options" role="group" aria-label={KINDS.find((k) => k.kind === open)?.label}>
+            <Choices kind={open} f={f} facets={facets} places={places} set={set} />
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
 
-        <Row label="Dropped">
+/** The choices of one kind of filter. */
+function Choices({ kind, f, facets, places, set }: { kind: Kind; f: Filters; facets: Facets | null; places: Place[]; set: (next: Filters) => void }) {
+  const [allFields, setAllFields] = useState(false);
+  const count = (facet: keyof Facets, value: string) => formatCount(facets?.[facet]?.[value]);
+  /** A chip for each value of a filter that takes several. */
+  const chips = <T extends string>(values: readonly T[], on: T[], facet: keyof Facets, name: (v: T) => string, pick: (next: T[]) => Partial<Filters>): ReactNode =>
+    values.map((v) => (
+      <Chip key={v} on={on.includes(v)} count={count(facet, v)} onClick={() => set({ ...f, ...pick(toggle(on, v)) })}>{name(v)}</Chip>
+    ));
+  switch (kind) {
+    case "level":
+      return chips(LEVELS, f.levels, "level", (v) => LEVEL_NAMES[v], (levels) => ({ levels }));
+    case "field":
+      return (
+        <>
+          {chips(FAMILIES.filter((v) => allFields || FIRST_FIELDS.includes(v) || f.family.includes(v)), f.family, "family", familyName,
+            (family) => ({ family }))}
+          <button type="button" className="rest" aria-expanded={allFields} onClick={() => setAllFields(!allFields)}>
+            {allFields ? "Fewer fields" : `All ${FAMILIES.length} fields`}
+          </button>
+        </>
+      );
+    case "visa":
+      return chips(SPONSORSHIP, f.sponsorship, "sponsorship", sponsorshipName, (sponsorship) => ({ sponsorship }));
+    case "workplace":
+      return chips(WORKPLACE, f.workplace, "workplace", workplaceName, (workplace) => ({ workplace }));
+    case "type":
+      return chips(JOB_TYPES, f.jobType, "job_type", jobTypeName, (jobType) => ({ jobType }));
+    case "pay":
+      return (
+        <NumberBox label="Yearly salary at least" before="at least $" after="a year" step={5000} max={10_000_000}
+          value={f.salaryMin} onChange={(n) => set({ ...f, salaryMin: n })} />
+      );
+    case "window":
+      return (
+        <>
           {WINDOW_CHOICES.map((w) => (
             <Chip key={w.label} on={f.window === w.value} onClick={() => set({ ...f, window: w.value })}>{w.label}</Chip>
           ))}
@@ -143,18 +214,27 @@ export function FilterPanel({ filters: f, facets, places = [], set, startOpen }:
               {`${windowName(f.window)} ×`}
             </Chip>
           )}
-        </Row>
-
-        <Row label="Visa">
-          {SPONSORSHIP.map((v) => (
-            <Chip key={v} on={f.sponsorship.includes(v)} count={count("sponsorship", v)}
-              onClick={() => set({ ...f, sponsorship: toggle(f.sponsorship, v) })}>
-              {sponsorshipName(v)}
+        </>
+      );
+    case "place":
+      return (
+        <>
+          {f.place.map((p) => (
+            <Chip key={p} on onClick={() => set({ ...f, place: f.place.filter((x) => x !== p) })} label={`Remove the location ${placeName(p)}`}>
+              {`${placeName(p)} ×`}
             </Chip>
           ))}
-        </Row>
-
-        <Row label="Citizenship">
+          {(f.region || f.country) && (
+            <Chip on onClick={() => set({ ...f, country: "", region: "" })}>
+              {`${f.region ? placeName(`US-${f.region}`) : countryName(f.country)} ×`}
+            </Chip>
+          )}
+          <PlaceBox places={places} chosen={f.place} onAdd={(p) => set({ ...f, place: [...f.place, p] })} />
+        </>
+      );
+    case "citizenship":
+      return (
+        <>
           <Chip on={openToAll(f)} label="Open to all: no U.S. citizenship or clearance asked for"
             onClick={() => set({ ...f, ...(openToAll(f) ? { citizenship: "", clearance: "" } : { citizenship: "not_mentioned", clearance: "not_mentioned" }) })}>
             Open to all
@@ -167,75 +247,9 @@ export function FilterPanel({ filters: f, facets, places = [], set, startOpen }:
             onClick={() => set({ ...f, clearance: f.clearance === "required" ? "" : "required", citizenship: f.citizenship === "not_mentioned" ? "" : f.citizenship })}>
             Clearance required
           </Chip>
-        </Row>
-
-        <Row label="Workplace">
-          {WORKPLACE.map((v) => (
-            <Chip key={v} on={f.workplace.includes(v)} count={count("workplace", v)}
-              onClick={() => set({ ...f, workplace: toggle(f.workplace, v) })}>
-              {workplaceName(v)}
-            </Chip>
-          ))}
-        </Row>
-
-        <Row label="Location">
-          {f.place.map((p) => (
-            <Chip key={p} on onClick={() => set({ ...f, place: f.place.filter((x) => x !== p) })}
-              label={`Remove the location ${placeName(p)}`}>
-              {`${placeName(p)} ×`}
-            </Chip>
-          ))}
-          {(f.region || f.country) && (
-            <Chip on onClick={() => set({ ...f, country: "", region: "" })}>
-              {`${f.region ? placeName(`US-${f.region}`) : countryName(f.country)} ×`}
-            </Chip>
-          )}
-          <PlaceBox places={places} chosen={f.place} onAdd={(p) => set({ ...f, place: [...f.place, p] })} />
-        </Row>
-
-        <Row label="Job type">
-          {JOB_TYPES.map((v) => (
-            <Chip key={v} on={f.jobType.includes(v)} count={count("job_type", v)}
-              onClick={() => set({ ...f, jobType: toggle(f.jobType, v) })}>
-              {jobTypeName(v)}
-            </Chip>
-          ))}
-        </Row>
-
-        <Row label="Field">
-          <details open={familyOpen || undefined}>
-            <summary className="small">
-              {f.family.length ? f.family.map(familyName).join(", ") : "Any field"}
-            </summary>
-            <div className="options">
-              {FAMILIES.map((v) => (
-                <Chip key={v} on={f.family.includes(v)} count={count("family", v)}
-                  onClick={() => set({ ...f, family: toggle(f.family, v) })}>
-                  {familyName(v)}
-                </Chip>
-              ))}
-            </div>
-          </details>
-        </Row>
-
-        <Row label="Salary">
-          <NumberBox label="Yearly salary at least" before="at least $" after="a year" step={5000} max={10_000_000}
-            value={f.salaryMin} onChange={(n) => set({ ...f, salaryMin: n })} />
-        </Row>
-
-      </dl>}
-    </section>
-  );
-}
-
-/** One labelled filter row. */
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd className="options">{children}</dd>
-    </div>
-  );
+        </>
+      );
+  }
 }
 
 /** The "in one month" picker; choosing a month applies it, clearing it goes back to the default. */

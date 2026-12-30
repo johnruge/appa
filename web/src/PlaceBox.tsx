@@ -31,7 +31,8 @@ export function PlaceBox({ places, chosen, onAdd }: Props) {
       e.preventDefault(); // the box is inside no form, but Enter must never submit the search
       const p = options[active];
       if (shown && p && text.trim()) pick(p);
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" && shown) {
+      e.preventDefault(); // the first Escape closes the list, the next one the filter's choices
       setOpen(false);
     }
   }

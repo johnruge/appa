@@ -158,8 +158,8 @@ function statusLine(total: number | null, page: number, last: number): string {
   return `${jobsCount(total)}, newest first${last > 1 ? ` · page ${page} of ${last}` : ""}`;
 }
 
-/** One job in the list: the job, where it is, when it went up, and Apply on the right. The title and Apply both go to the
-employer's own page; Details, after what the job asks and pays, opens the job here. A closed job has no Apply. */
+/** One job in the list: the job, where it is, when it went up, and Apply on the right. The title opens the job here, with its
+main points; Apply goes to the employer's own page. A closed job has no Apply. */
 function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => void }) {
   const link = safeLink(job.url);
   const facts = rowFacts(job, now);
@@ -167,15 +167,12 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
     <article className="row">
       <div className="what">
         <h2>
-          {link
-            ? <OutLink href={link} label={`${job.title} at ${job.company}, on the employer's site (opens a new tab)`}>{job.title}</OutLink>
-            : job.title}
+          <Link href={jobAddress(job.id)} onClick={remember}>{job.title}</Link>
           <Badges reposted={job.reposted} closed={job.closed} closeMatch={job.close_match} />
         </h2>
         <p>
           {job.company}
-          <span className="terms-line">{facts.terms && ` · ${facts.terms}`}{" · "}</span>
-          <Link href={jobAddress(job.id)} onClick={remember} aria-label={`Details: ${job.title} at ${job.company}`}>Details</Link>
+          {facts.terms && <span className="terms-line">{` · ${facts.terms}`}</span>}
         </p>
       </div>
       <div className="where small">

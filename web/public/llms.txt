@@ -33,9 +33,10 @@ A bad value answers 400 with a message saying what is allowed.
 
 Each job has: id, title, company, location, country, region, places (every place it is in), url (the employer's page), level, levels, years_min, years_max, sponsorship, citizenship, clearance, workplace, job_type, family, salary_min, salary_max, salary_currency, deadline, start_date, start_immediately, dropped_at (when it went up), reposted, closed.
 
-## One job, with proof
+## One job, with its main points and proof
 
 GET /api/jobs/{id}  ->  the job, plus evidence: the posting's own words each tag was read from.
+duties and asks: up to 5 lines each in the posting's own words, what the person would do and what the employer asks for. Both are empty when the posting has no clear sections. The whole description is only on the employer's page.
 Quote the evidence when you tell the person why a job fits.
 posting_read: false means appa has only the title so far, not the posting: the level is a guess from the title, and "unknown", "not_mentioned" or null says nothing yet. Read the employer's page before you recommend the job.
 

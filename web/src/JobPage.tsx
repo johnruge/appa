@@ -1,11 +1,11 @@
-// One job: every fact with the words it was read from, the dates, and the apply link.
+// One job: the facts at a glance, its main points in the posting's own words, and Apply.
 import { useEffect, useState } from "react";
-import { type ApiError, api, type Evidence, type JobDetail } from "./api.ts";
+import { type ApiError, api, type JobDetail } from "./api.ts";
 import { lastBoard } from "./address.ts";
 import { jobFacts } from "./facts.ts";
-import { ago, formatDay, formatTime, safeLink } from "./format.ts";
+import { ago, formatDay, safeLink } from "./format.ts";
 import { Link, OutLink } from "./navigation.tsx";
-import { Badges, Quote, useTitle } from "./parts.tsx";
+import { Badges, useTitle } from "./parts.tsx";
 
 /** The job page for one id (null when the address isn't a job id). */
 export function JobPage({ id }: { id: number | null }) {
@@ -38,102 +38,71 @@ export function JobPage({ id }: { id: number | null }) {
   }
   if (!job) return <>{back}<p role="status" className="working">Opening the job…</p></>;
 
-  const link = safeLink(job.url);
-  const { facts, other } = jobFacts(job);
+  return <>{back}<Posting job={job} /></>;
+}
+
+/** The job itself. */
+export function Posting({ job }: { job: JobDetail }) {
+  const link = job.closed ? null : safeLink(job.url);
+  const { duties = [], asks = [] } = job;
+  const points = duties.length + asks.length > 0;
+  const when = job.dropped_at ?? job.posted_at;
+  const apply = link && (
+    <p className="apply">
+      <OutLink href={link} className="apply-button" label={`Apply on ${job.company}'s own site (opens a new tab)`}>Apply</OutLink>
+      <span className="small">{`on the employer's site${host(link)}`}</span>
+    </p>
+  );
 
   return (
-    <>
-      {back}
+    <article className="posting">
       <h1>
         {job.title}
         <Badges reposted={job.reposted} closed={job.closed} />
       </h1>
-      <p>{job.company}</p>
-      <p className="apply">
-        {link
-          ? <OutLink href={link} label={`Apply on ${job.company}'s own page (opens a new tab)`}>{`Apply on the employer's page${host(link)}`}</OutLink>
-          : "This job has no usable link."}
+      <p className="who">
+        {job.company}
+        {when && <span className="terms-line">{` · dropped ${dayOnly(when) ? formatDay(when.slice(0, 10)) : ago(when)}`}</span>}
       </p>
       {job.closed && <p className="small">The employer has taken this job down, so it is kept here only as a record.</p>}
-      {job.posting_read === false && !job.closed && (
-        <p className="small">appa hasn't read this posting yet. What's here comes from its title, so check the level and the rest on the employer's page.</p>
-      )}
+      {!link && !job.closed && <p className="small">This job has no usable link.</p>}
+      {apply}
 
-      <dl className="facts" aria-label="Facts">
-        {facts.map((fact) => (
+      <dl className="glance" aria-label="At a glance">
+        {jobFacts(job).map((fact) => (
           <div key={fact.label}>
             <dt>{fact.label}</dt>
-            <dd>
-              {fact.value}
-              <Quotes evidence={fact.evidence} value={fact.value} />
-            </dd>
+            <dd>{fact.value}</dd>
           </div>
         ))}
-        {other.length > 0 && (
-          <div>
-            <dt>Also read</dt>
-            <dd><Quotes evidence={other} named /></dd>
-          </div>
-        )}
       </dl>
 
-      <h2>Dates</h2>
-      <dl className="facts" aria-label="Dates">
-        <DateRow label="Dropped" when={job.dropped_at} empty="The employer gives no date" />
-        <DateRow label="Posted" when={job.posted_at} empty="The employer doesn't say" note="per the employer" />
-        <DateRow label="First seen" when={job.first_seen_at} empty="Unknown" />
-        <DateRow label="Last checked" when={job.last_checked_at} empty="Unknown" />
-        {job.closed_at && <DateRow label="Closed" when={job.closed_at} empty="" />}
-      </dl>
-
-      {job.sources.length > 0 && (
-        <>
-          <h2>Seen on</h2>
-          <ul className="sources small">
-            {job.sources.map((s, i) => (
-              <li key={i}>
-                {[s.company ? `${s.name} (${s.company})` : s.name, s.first_seen_at && `since ${formatTime(s.first_seen_at)}`]
-                  .filter(Boolean).join(" · ")}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-    </>
+      <Points title="What you'd do" points={duties} />
+      <Points title="What they ask for" points={asks} />
+      <p className="small">{note(job, points)}</p>
+      {points && apply}
+    </article>
   );
 }
 
-/** The words a fact was read from; named adds which tag each one is for. The rule ids stay in the API
-(/api/jobs/{id}), for checking the rules, not on the page. */
-function Quotes({ evidence, named = false, value }: { evidence: Evidence[]; named?: boolean; value?: unknown }) {
-  // Country and state are often read from the same words: show those words once.
-  const seen = new Set<string>(typeof value === "string" ? [value] : []); // a quote that only repeats the value says nothing
-  const shown = evidence.filter((e) => named || !e.snippet || !seen.has(e.snippet) && !!seen.add(e.snippet));
-  if (shown.length === 0) return null;
+/** One section of the posting's main points, in its own words. */
+function Points({ title, points }: { title: string; points: string[] }) {
+  if (points.length === 0) return null;
   return (
-    <>
-      {shown.map((e) => (
-        <div key={`${e.tag} ${e.rule}`}>
-          {named && <p className="small">{`${e.tag.replaceAll("_", " ")}: ${e.value.replaceAll("_", " ")}`}</p>}
-          {e.snippet && <Quote text={e.snippet} />}
-        </div>
-      ))}
-    </>
+    <section className="points">
+      <h2>{title}</h2>
+      <ul>{points.map((p, i) => <li key={i}>{p}</li>)}</ul>
+    </section>
   );
 }
 
-/** One date row: the time in New York and how long ago, or what an empty date means. */
-function DateRow({ label, when, empty, note }: { label: string; when: string | null; empty: string; note?: string }) {
-  const since = ago(when);
-  const recent = since.endsWith("ago") || since === "just now"; // older ones would repeat the date
-  const shown = when && dayOnly(when) ? formatDay(when.slice(0, 10)) : formatTime(when);
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>{when ? [shown, recent && since, note].filter(Boolean).join(" · ") : empty}</dd>
-    </div>
-  );
+/** Where the points come from, or why there are none. */
+function note(job: JobDetail, points: boolean): string {
+  if (points) return "The main points, quoted from the posting. The full description is on the employer's site.";
+  if (job.posting_read === false) {
+    return "appa hasn't read this posting yet. What's here comes from its title and listing, so check the level and the rest on the employer's site.";
+  }
+  return "The full description is on the employer's site.";
 }
 
 /** True for a time that stands for a whole day: boards give a posted day, which is kept at noon UTC. */

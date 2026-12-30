@@ -106,6 +106,10 @@ A job is public only if a source that saw it has `public_use` `allowed` or `attr
 is the employer's own page (an ATS or career host, never an aggregator such as LinkedIn, Indeed,
 Jobright, Simplify). The page shows facts, short quotes and the link. Descriptions stay private.
 
+The short quotes on a job's page are its main points: up to 5 duties and 5 requirements, each cut at 30 words and
+together at most a third of the posting. `appa.tags.points` picks them by rule from the posting's own sections, the
+poller saves them in `job_points`, and `appa_web` reads only those. A posting with no clear sections has none.
+
 ## Interfaces
 
 - `appa.core.normalize.search_text(s)`: the one normalizer for titles, at save and at query time.
@@ -122,7 +126,7 @@ Jobright, Simplify). The page shows facts, short quotes and the link. Descriptio
     `job_type`, `family`, `salary_min`, `deadline_within` (days), `hide_reposts`, `limit`
     (at most 50), and `cursor` (the last page's `next_cursor`) or `page` (1 to 200, what the site's numbered pages use;
     new jobs shift them, so a program should follow the cursor). Returns `{jobs, next_cursor, reading, total_estimate}`.
-  - `/api/jobs/{id}`: one job with its evidence, both dates, sources and when it was last checked, and
+  - `/api/jobs/{id}`: one job with its main points (`duties` and `asks`, both possibly empty), its evidence, both dates, sources and when it was last checked, and
     `posting_read`: false while appa has only the title (the page then says "Not read yet", not "Not stated").
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.
   - `/api/places`: every place with live jobs and its count, most first (reused for 5 minutes).
