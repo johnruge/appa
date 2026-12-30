@@ -348,8 +348,9 @@ def _one_place(part: str) -> tuple[str | None, str | None]:
         return "US", st
     if len(bits) > 2 and bits[-2] in _REGION_CODES.get(bits[-1], ()):
         return bits[-1], None
-    if len(bits) == 2 and bits[1].lower() in _COUNTIES and not ((c := world.city(bits[0])) and c.country == "US"):
-        return "GB", None  # "Harlow, Essex"
+    if len(bits) == 2 and bits[1].lower() in _COUNTIES and not _state(bits[0]):
+        if (c := world.city(bits[0])) and c.country != "US":
+            return "GB", None  # "Harlow, Essex", but not "VA - Norfolk" or "Main Hospital - Norfolk"
     country, state = _by_the_bits(bits, low)
     return (country, state) if country or state else _by_words(p, bits)
 

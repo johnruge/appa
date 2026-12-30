@@ -163,13 +163,18 @@ def test_what_someone_wants_is_read_as_they_mean_it():
         9: ("I", "Accountant", "Close the books."),
         6: ("F", "Help Desk Analyst", "Answer tickets."),
         7: ("G", "Front Desk Associate", "Greet guests."),
+        10: ("J", "Data Entry Clerk", "Type orders."),
+        11: ("K", "Entry Level Data Center Technician", "Rack servers."),
+        12: ("L", "Finance Analyst", "Build budgets."),
     }
     board = b.Board()
     board.put(rows(jobs))
     for want, first in (("it support", 1), ("IT", 1), ("or nurse", 3), ("OR nurse", 3), ("entry level nurse", 4), ("entry-level nurse", 4),
                         ("jr. nurse", 4), ("new grad nurse", 4), ("help desk", 6), ("entry level", 5),
-                        ("new grad accountant", 8), ("accountant", 9)):  # fmt: skip
+                        ("new grad accountant", 8), ("accountant", 9), ("data entry", 10), ("entry level data entry clerk", 10),
+                        ("entry-level data", 11), ("finance, I enjoy it", 12), ("finance but it has to be fun", 12)):  # fmt: skip
         assert best(board, "", want, allowed=tuple(jobs))[0].job_id == first, want
+    assert b.wants("finance, I enjoy it") == ["finance", "I enjoy it"]
 
 
 def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):

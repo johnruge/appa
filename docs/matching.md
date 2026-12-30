@@ -28,7 +28,7 @@ are noise.
 | Small model only, résumé only | 0.49 | 0.41 | 55% | 13% |
 
 Is word search good enough? For someone who knows the job titles to type, mostly. It is weakest where titles say little: in
-software it scored 0.39, and the method used scored 0.73.
+software it scored 0.39, and the method used scored 0.68.
 
 ### Also tried
 

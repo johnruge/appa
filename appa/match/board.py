@@ -31,7 +31,11 @@ _DULL = frozenset("ran wrote write went moved mostly anything replaced computer 
 # has it too comes a little higher. How each level is written, and how many of its words a title needs.
 LEVELS = ((("grad", "graduat"), 1), (("junior", "jr"), 1), (("entry", "level"), 2))
 LEVEL = 0.25  # what the level counts, beside the other words together
-_LEVEL_WORDS = frozenset(w for names, _ in LEVELS for w in names) | {"new", "graduate"}
+# "it" is the trade ("it support") unless it is the pronoun ("I enjoy it", "it has to be remote").
+_IT = (
+    r"(?<!\bdo )(?<!\bmake )(?<!\blike )(?<!\blove )(?<!\benjoy )\bit\b"
+    r"(?!['\u2019]|\s+(?:is|has|was|can|will|would|should|could|must|needs|pays|to|be)\b)"
+)
 
 # How the parts add up (they are each 0 to 1). Measured in docs/matching.md.
 BOTH = {"words": 0.25, "meaning": 0.25, "title": 0.25, "wanted": 0.25}
@@ -344,7 +348,7 @@ def _sum(parts: dict[str, np.ndarray], shares: dict[str, float], chosen: np.ndar
 
 def wants(text: str) -> list[str]:
     """What someone says they want, one kind of job each: "ML engineer, data analyst or MLOps" is three."""
-    text = re.sub(r"\bit\b|^\s*or\b", lambda m: m.group().upper(), text, flags=re.I)  # "it support", "or nurse"
+    text = re.sub(_IT + r"|^\s*or\b", lambda m: m.group().upper(), text, flags=re.I)  # "it support", "or nurse"
     # "or" parts two wishes only between them: "OR nurse" is an operating room nurse
     parts = re.split(r"[,;\n|]|(?<=[^\s,;|])\s+or\s+", text, flags=re.I)
     out = [" ".join(p.split()) for p in parts]
@@ -353,9 +357,11 @@ def wants(text: str) -> list[str]:
 
 def _parted(want: Sequence[str]) -> tuple[list[str], list[tuple[tuple[str, ...], int]]]:
     """What someone wants without its level, and the levels it names: "entry-level nurse" is a nurse. A wish that is
-    only a level is taken as it is."""
-    main = [t for t in want if not _LEVEL_WORDS.issuperset(t.split("-"))]
-    return (main, [(names, n) for names, n in LEVELS if not set(names).isdisjoint(want)]) if main else (list(want), [])
+    only a level is taken as it is, and "data entry" names no level."""
+    levels = [(names, n) for names, n in LEVELS if len({*names}.intersection(want)) >= n]
+    said = {"new", "graduate", *(name for names, _ in levels for name in names)}
+    main = [t for i, t in enumerate(want) if not said.issuperset(t.split("-")) or t in want[:i]]
+    return (list(dict.fromkeys(main)), levels) if main else (list(dict.fromkeys(want)), [])
 
 
 def ask(resume: str, want: str, model: Model | None) -> Asked:
@@ -366,7 +372,7 @@ def ask(resume: str, want: str, model: Model | None) -> Asked:
     return Asked(
         words=mine,
         written=dict(reversed(words.written("\n".join([resume, *kinds])))),  # a word's first use is kept
-        wants=tuple(tuple(dict.fromkeys(words.words(k))) for k in kinds),
+        wants=tuple(tuple(words.words(k)) for k in kinds),  # "entry level data entry" has a word twice
         meaning=model.ask(" ".join(lines)) if model and mine else None,
         wanted=np.stack([model.ask(k) for k in kinds]) if model and kinds else None,
     )

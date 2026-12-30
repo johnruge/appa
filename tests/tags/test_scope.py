@@ -56,6 +56,7 @@ def test_one_place(location, want):
 @pytest.mark.parametrize("location, state", [
     ("Jamaica, New York", "NY"), ("Lebanon, Pennsylvania", "PA"), ("Angola, New York", "NY"), ("Berlin, CT", "CT"),
     ("Holland, Michigan", "MI"), ("Mexico, Missouri", "MO"), ("PA - Lebanon", "PA"), ("Milan, OH", "OH"),
+    ("VA - Norfolk", "VA"), ("NJ - Somerset", "NJ"), ("WA - Kent", "WA"), ("Virginia, Norfolk", "VA"), ("MD, Essex", "MD"),
     ("Dublin, VA", "VA"), ("Jamaica, Queens, NY", "NY"), ("Malta, New York, United States", "NY"),
 ])  # fmt: skip
 def test_a_us_town_with_a_foreign_name_is_in_its_state(location, state):
@@ -79,7 +80,7 @@ def test_a_country_field_abroad_is_not_beaten_by_a_region_code():
 
 def test_a_us_town_counts_beside_cities_abroad_unless_it_has_a_real_namesake():
     for location in ("Santa Monica; London", "Boulder; Berlin", "California; London", "Puerto Rico; Colombia",
-                     "Mecca, CA", "Kent, WA", "Colchester, VT"):  # fmt: skip
+                     "Mecca, CA", "Kent, WA", "Colchester, VT", "US - Norfolk", "USA, Kent", "Main Hospital - Norfolk"):  # fmt: skip
         assert scope.where(location).side == "us", location
     for location in ("California", "Florida", "Puerto Rico", "Boulder", "Costa Mesa"):
         assert scope.where(location, board=scope.Board(8, 12)) == ("us", "location", True), location

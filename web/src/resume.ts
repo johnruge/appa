@@ -52,9 +52,11 @@ const ROLE = new RegExp(`(?<![\\p{L}])(?:${ROLES})(?![\\p{L}])`, "iu");
 const STUDY = "science|sciences|arts|nursing|business|administration|studies|economics|mathematics|psychology|biology|chemistry|physics|finance|accounting|marketing|bachelor|bachelors|master|masters|degree|minor|major|bs|ba|ms|ma|mba|phd";
 // A school's own words are capitalised ("Tallis State University"), and a job or degree beside them is not part of it.
 const OWN = `(?!(?:${`${ROLES}|${STUDY}`.split("|").filter((w) => !/^(?:technical|professional|registered|certified)$/.test(w)).flatMap((w) => [w[0]!.toUpperCase() + w.slice(1), w.toUpperCase()]).join("|")})\\b)`;
+const CAMPUS = "(?:Amherst|Ann Arbor|Arlington|Asheville|Austin|Berkeley|Boulder|Chapel Hill|Charlotte|Chicago|Chico|College Park|College Station|Colorado Springs|Dallas|Davis|Dearborn|Denver|Duluth|Eau Claire|El Paso|Fresno|Fullerton|Greensboro|Hayward|Irvine|Knoxville|La Crosse|Las Vegas|Lincoln|Long Beach|Los Angeles|Madison|Merced|Milwaukee|Monterey Bay|Newark|New Brunswick|Northridge|Oshkosh|Pomona|Reno|Riverside|Sacramento|San Antonio|San Bernardino|San Diego|San Francisco|San Marcos|Santa Barbara|Santa Cruz|Stony Brook|Twin Cities|Urbana(?:[-–]Champaign)?|Whitewater)";
 const FIELD = "(?:[A-Z][\\w.&]* (?:and |& )?){0,2}(?:Engineering|Sciences?|Studies|Management|Technology|Administration|Education)\\b";
 const SCHOOL = new RegExp([
-  `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){0,4}\\b(?:University|College|Institute|Academy|UNIVERSITY|COLLEGE|INSTITUTE|ACADEMY) (?:of|OF) (?:the |THE )?[A-Z][\\w.'’]*(?:(?:,? (?:at|AT) | - |[ -])(?=[A-Z])${OWN}(?!${FIELD})[A-Z][\\w.'’]*){0,4}`,
+  `\\bCal(?:ifornia)? State(?: University)?,? (?:${CAMPUS}|LA|East Bay)\\b`,
+  `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){0,4}\\b(?:University|College|Institute|Academy|UNIVERSITY|COLLEGE|INSTITUTE|ACADEMY) (?:of|OF) (?:the |THE )?[A-Z][\\w.'’]*(?:(?:,? (?:at|AT) | - |[ -])(?=[A-Z])${OWN}(?!${FIELD})[A-Z][\\w.'’]*){0,4}(?:(?:, |[–—])${CAMPUS}\\b)?`,
   `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){2,5}College\\b`, // but not "Taught College Algebra"
   `(?:\\b${OWN}[A-Z][\\w.'’&-]* ){1,5}(?:University|College(?! [A-Z][a-z])|High School|Academy|Polytechnic Institute|UNIVERSITY|COLLEGE|HIGH SCHOOL|ACADEMY)\\b(?:(?:,? at|,) (?:Austin|Dallas|Boulder|Denver|Chapel Hill|Ann Arbor|Urbana|Buffalo|Albany))?`,
   "\\bUC (?:Berkeley|Davis|Irvine|Merced|Riverside|San Diego|Santa Barbara|Santa Cruz)\\b",
@@ -134,8 +136,9 @@ function madeFrom(handle: string, words: string[]): number[] {
 /** The person's name as their own email address or profile link gives it away, wherever it stands in the text. */
 function namesFrom(handles: string[], lines: string[]): string[] {
   const found = new Set<string>();
-  for (const [n, line] of lines.slice(0, 400).entries()) {
-    let words = firstPart(line);
+  // Two people may stand side by side, with a gap between them.
+  for (const [n, piece] of lines.slice(0, 400).flatMap((line, n) => line.split("\t").map((piece) => [n, piece] as const))) {
+    let words = firstPart(piece);
     if (words.length === 1 && firstPart(lines[n + 1] ?? "").length === 1) words = [words[0]!, ...firstPart(lines[n + 1]!)]; // MARIA over LOPEZ
     const job = words.findIndex((w) => ROLE.test(w));
     if (CONTACT.test(words.join(" ")) || job === 0) continue;
@@ -145,7 +148,9 @@ function namesFrom(handles: string[], lines: string[]): string[] {
       const used = madeFrom(handle, words.map(plain));
       if (!used.length) continue;
       const last = used.length === 1 && words.length <= 3 ? words.length - 1 : Math.max(...used, 0);
-      found.add(words.slice(0, last + 1).join(" "));
+      const part = words.slice(0, last + 1).join(" ");
+      const all = n < TOP ? nameIn(piece, true) : ""; // luisromero@ is only a part of Luis Romero Garcia
+      found.add(all.startsWith(part) ? all : part);
     }
   }
   return [...found];
@@ -163,7 +168,7 @@ What is left is what they can do, line by line. It goes by rules, so it can miss
 export function clean(text: string, start = true): string {
   const lines = text.replace(/\S{200,}/g, " ").slice(0, 60_000) // a picture in the text would take minutes
     .normalize("NFKC").replace(/\r\n?/g, "\n").split("\n")
-    .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t")); // a wide gap keeps an employer on the left from the town on the right
+    .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t").replace(/^(?:full )?name\s*[:\t]\s*/i, "")); // a wide gap keeps an employer on the left from the town on the right
   const said = lines.filter(Boolean);
   const top = said.slice(0, TOP);
   const sure = top.some((l) => CONTACT.test(l));
@@ -180,8 +185,10 @@ export function clean(text: string, start = true): string {
     : [];
   const called = parts.length ? new RegExp(`(?<![\\p{L}])(?:${parts.flatMap(cased).map(escaped).join("|")})(?![\\p{L}])`, "gu") : null;
   // Beside contact details a part of it is also in the odd piece of a link, which may have run on to the next line.
+  // Two parts in one word are its own address wherever it stands near the top: marialopez.netlify.app
   const long = parts.filter((p) => p.length >= 3);
   const handle = long.length ? new RegExp(`\\S*(?:${long.map(escaped).join("|")})\\S*`, "giu") : null;
+  const inIt = (word: string) => long.filter((p) => word.toLowerCase().includes(p.toLowerCase())).length;
   const out: string[] = [];
   for (const [at, line] of lines.entries()) {
     let l = line.replace(PRONOUNS, " ").replace(BORN, " ");
@@ -191,7 +198,7 @@ export function clean(text: string, start = true): string {
     if (whole) l = l.replace(whole, " ");
     if (called) l = l.replace(called, " ");
     const ranOn = at > 0 && !/\s/.test(line) && CONTACT.test(lines[at - 1]!);
-    if (handle && high && (reach || ranOn)) l = l.replace(handle, (w) => (/[\d_@/.-][\p{L}\d]/u.test(w) ? " " : w));
+    if (handle && high) l = l.replace(handle, (w) => (((reach || ranOn) && /[\d_@/.-][\p{L}\d]/u.test(w)) || inIt(w) > 1 ? " " : w));
     if (high && (reach || !/\p{L}/u.test(l.replace(LABEL, "")) || !/\s/.test(l))) l = l.replace(LABEL, " ").replace(DOMAIN, " ");
     if (high && (reach || l.replace(TOWN_THERE, "").trim() === "")) l = l.replace(TOWN_THERE, withoutPlace);
     l = l.replace(STREET, " ").replace(DATE, " ").replace(/ +/g, " ").replace(PLACE, withoutPlace).replace(SCHOOL, " ");

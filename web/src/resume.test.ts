@@ -119,6 +119,27 @@ describe("clean", () => {
     expect(clean(once)).toBe(once);
   });
 
+  it.each([ // names with a gap, a label, a second surname, or in the address of a page of their own
+    ["Name:\tMaria Lopez\nEmail:\tmlopez@example.com\nBuilt pipelines in Kafka", /maria|lopez/i, "Built pipelines in Kafka"],
+    ["Full name: Maria Lopez\nmlopez@example.com\nBuilt pipelines in Kafka", /maria|lopez/i, "Built pipelines in Kafka"],
+    ["Luis Romero Garcia\nluisromero@example.com\nSQL\nGarcia, L. (2024). A paper about maps", /luis|romero|garcia/i, "A paper about maps"],
+    ["Priya Venkat Raman\npvenkat@example.com\nSQL and Raman spectra", /priya|venkat|raman/i, "SQL and"],
+    ["Megan Lattimore\nmlattimore@example.com\nDesigner\nmeganlattimore.netlify.app\nFigma", /megan|lattimore|netlify/i, "Designer\nFigma"],
+    ["Megan Lattimore\nmlattimore@example.com\nDesigner\nin/megan-lattimore\nFigma", /megan|lattimore/i, "Designer\nFigma"],
+    ["Sam Okoro\nsokoro@example.com\nSQL\nReferences\nDana Whitfield\tErin Castellano\ndwhitfield@example.org\tecastellano@example.org", /okoro|dana|whitfield|erin|castellano/i, "SQL"],
+  ])("takes out the whole name of %j", (text, gone, kept) => {
+    expect(clean(text)).not.toMatch(gone);
+    expect(clean(text)).toContain(kept);
+  });
+
+  it.each([
+    ["University of California, Berkeley", ""], ["University of California, Los Angeles", ""], ["University of Wisconsin–Madison", ""],
+    ["University of Tennessee, Knoxville", ""], ["Cal State Fullerton, B.A. Business Administration", "B.A. Business Administration"],
+    ["California State University, Long Beach", ""], ["Lincoln Financial, claims intern", "Lincoln Financial, claims intern"],
+  ])("takes out a school with its campus: %s", (line, left) => {
+    expect(clean(`Sam Okoro\nsokoro@example.com\nSkills: SQL\n${line}`)).toBe(`Skills: SQL${left && `\n${left}`}`);
+  });
+
   it("is quick on a file with a picture or one endless line in it", () => {
     const start = performance.now();
     clean(`data:image/png;base64,${"iVBORw0KGgo".repeat(100_000)}\nSQL`);
