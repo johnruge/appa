@@ -1,14 +1,23 @@
-"""Politeness: turns per host shared through fetch_limits, pauses after 429/403."""
+"""Politeness: turns per host shared through fetch_limits, pauses after 429/403 and browser checks."""
 
+import dataclasses
+import socket
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import httpx
 import pytest
 from pollhelp import add_board, gh, read
 
+from appa import feeds
 from appa.poller import limits
 from appa.poller.config import Settings
 from appa.sources import http
+from appa.sources.http import check_url
+
+CHECK = {"cf-mitigated": "challenge"}  # comes with Cloudflare's "enable JavaScript" page
 
 
 def _row(pg, host):
@@ -21,6 +30,20 @@ def _row(pg, host):
             "extract(epoch FROM paused_until) - extract(epoch FROM now()) AS paused_for "
             "FROM fetch_limits WHERE host = %s",
             (host,),
+        ).fetchone()
+
+
+def _end_pause(pg, host):
+    """Make the host's pause end now."""
+    with pg.connect() as c:
+        c.execute("UPDATE fetch_limits SET paused_until = now() WHERE host = %s", (host,))
+
+
+def _source(pg, sid):
+    """What the poller keeps about a source's failures, and when it reads it next."""
+    with pg.connect() as c:
+        return c.execute(
+            "SELECT failures, enabled, last_error, next_poll_at FROM sources WHERE id = %s", (sid,)
         ).fetchone()
 
 
@@ -144,3 +167,109 @@ def test_one_bare_403_does_not_pause_but_a_second_in_the_same_read_does(poller, 
         with pytest.raises(httpx.HTTPStatusError):
             http.get_json("https://co.fake.example/api/old")
     assert float(_row(pg, "co.fake.example")["paused_for"]) >= 590
+
+
+@pytest.mark.parametrize(
+    "status, headers",
+    [(429, CHECK), (403, CHECK), (202, {"x-amzn-waf-action": "challenge"}), (405, {"x-amzn-waf-action": "captcha"})],
+)
+def test_each_browser_check_in_a_row_pauses_the_host_for_longer(poller, pg, web, status, headers):
+    def ask() -> int:
+        """Ask while the site shows its check; returns how many minutes the host is paused for."""
+        web.routes["https://x.example/"] = httpx.Response(status, headers=headers)
+        with pytest.raises(httpx.HTTPError):
+            http.get_json("https://x.example/jobs")
+        minutes = round(float(_row(pg, "x.example")["paused_for"]) / 60)
+        _end_pause(pg, "x.example")
+        return minutes
+
+    assert [ask() for _ in range(6)] == [10, 60, 6 * 60, 24 * 60, 7 * 24 * 60, 7 * 24 * 60]
+    web.routes["https://x.example/"] = 200
+    http.get_json("https://x.example/jobs")
+    http.get_json("https://x.example/jobs")  # open again, for everyone
+    assert ask() == 10
+
+
+def test_workers_who_meet_a_check_together_count_it_once_and_then_send_one_request(poller, pg, web):
+    asked, together = [], threading.Barrier(4)
+
+    def site(request):
+        """Show a check: at first once four requests are out, then after a moment in which others could ask."""
+        asked.append(request)
+        if len(asked) <= 4:
+            together.wait(5)
+        else:
+            time.sleep(0.2)
+        return httpx.Response(429, headers=CHECK)
+
+    def all_ask() -> int:
+        """Four workers ask at once; returns how many minutes the site is then paused for."""
+        with ThreadPoolExecutor(4) as ex:
+            answers = [ex.submit(http.get_json, f"https://x.example/{n}") for n in range(4)]
+        assert all(isinstance(a.exception(), httpx.HTTPError) for a in answers)
+        return round(float(_row(pg, "x.example")["paused_for"]) / 60)
+
+    poller.transport.inner = httpx.MockTransport(site)
+    assert all_ask() == 10 and len(asked) == 4
+    _end_pause(pg, "x.example")
+    assert all_ask() == 60 and len(asked) == 5
+
+
+def test_a_turn_booked_before_a_pause_is_not_used(poller, pg, web):
+    web.routes["https://x.example/"] = 200
+    poller.settings.default_gap = 30
+    http.get_json("https://x.example/1")
+    poller.limiter.sleep = lambda s: poller.limiter.pause("x.example")  # it is paused while the next one waits
+    with pytest.raises(limits.HostPaused):
+        http.get_json("https://x.example/2")
+    assert web.calls == ["https://x.example/1"]
+
+
+def test_a_board_waits_for_the_end_of_its_sites_pause_and_never_counts_as_failing(poller, pg, web, board, clock):
+    web.routes["https://api.fake.example/"] = httpx.Response(403, headers=CHECK)
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://api.fake.example/boards/acme")
+    for _ in range(poller.settings.disable_after):
+        _end_pause(pg, "api.fake.example")
+        assert read(poller, sid)["error"] == "challenge"
+    asked = len(web.calls)
+    assert read(poller, sid)["error"] == "paused" and len(web.calls) == asked
+    src = _source(pg, sid)
+    assert src["enabled"] and src["failures"] == 0
+    wait, week = src["next_poll_at"] - clock.now, timedelta(days=7)
+    assert week - timedelta(minutes=1) < wait <= week + poller.settings.pause_spread
+
+
+def test_a_job_is_not_given_up_because_its_site_shows_a_check(poller, pg, web, board, clock, monkeypatch):
+    web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(403, headers=CHECK)
+    ask = dataclasses.replace(board.feed, describe=lambda listing: http.get_text(listing.url)[0])
+    monkeypatch.setitem(feeds.BOARDS, "fakeats", ask)
+    sid = add_board(pg)
+    board.jobs["acme"] = [gh(1)]
+    read(poller, sid)
+    for n in range(poller.settings.describe_tries):
+        assert poller.describe_queue() == 0 and len(web.calls) == n + 1
+        _end_pause(pg, "job-boards.greenhouse.io")
+        clock.advance(minutes=11)
+    web.routes["https://job-boards.greenhouse.io/"] = httpx.Response(200, text="Entry-level role.")
+    assert poller.describe_queue() == 1
+
+
+def test_a_host_name_that_does_not_exist_has_an_error_of_its_own(poller, pg, board, clock, monkeypatch):
+    real = socket.getaddrinfo
+
+    def resolve(host, *args, **kw):
+        """DNS, where gone.example doesn't exist."""
+        if host == "gone.example":
+            raise socket.gaierror(socket.EAI_NONAME, "not known")
+        return real(host, *args, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    monkeypatch.setattr(http, "check_url", check_url)  # the real one, which the `web` fixture replaced
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://gone.example/boards/acme")
+    assert read(poller, sid)["error"] == "no_address"
+    src = _source(pg, sid)
+    assert src["failures"] == 1 and src["next_poll_at"] == clock.now + timedelta(hours=6)
+    with pytest.raises(http.BlockedURL):  # and still never fetched
+        http.check_url("https://gone.example/")

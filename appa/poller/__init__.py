@@ -2,7 +2,7 @@
 
     sources.py   the sources table: seeding, discovery, public_use from the feeds
     run.py       the loop: pick due sources, read them in parallel, retry, back off, record poll_runs
-    limits.py    per-host politeness shared through fetch_limits (gaps, pauses after 429/403)
+    limits.py    per-host politeness shared through fetch_limits (gaps, pauses after 429/403 and browser checks)
     save.py      one read -> jobs, sightings, dropped_at, reposts, closing
     tagging.py   visible posting text into job_text, appa.tags into the tag columns and job_evidence
     publish.py   which jobs may be shown (source terms + employer link, never aggregators)

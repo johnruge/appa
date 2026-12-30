@@ -36,6 +36,10 @@ class BlockedURL(httpx.RequestError):
     pass
 
 
+class NoAddress(BlockedURL):
+    """The link's host name has no address in DNS."""
+
+
 def check_url(url: str) -> None:
     """Raise BlockedURL unless the URL is http(s) on a standard port to a public, non-blocked host."""
     p = urlparse(url)
@@ -51,7 +55,7 @@ def check_url(url: str) -> None:
     try:
         infos = socket.getaddrinfo(host, p.port or (443 if p.scheme == "https" else 80), proto=socket.IPPROTO_TCP)
     except socket.gaierror as e:
-        raise BlockedURL(f"cannot resolve {host}") from e
+        raise NoAddress(f"cannot resolve {host}") from e
     for info in infos:
         addr = ipaddress.ip_address(info[4][0])
         if not addr.is_global:
