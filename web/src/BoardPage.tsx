@@ -156,7 +156,8 @@ function statusLine(total: number | null, shown: number): string {
   return `${jobsCount(total)}, newest first`;
 }
 
-/** One job in the list, in three columns: the job, where it is, and when it went up. Its title links to the employer's own page. */
+/** One job in the list: the job, where it is, when it went up, and Apply on the right. The title and Apply both go to the
+employer's own page; Details, after what the job asks and pays, opens the job here. A closed job has no Apply. */
 function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => void }) {
   const link = safeLink(job.url);
   const facts = rowFacts(job, now);
@@ -171,7 +172,8 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
         </h2>
         <p>
           {job.company}
-          {facts.terms && <span className="terms-line">{` · ${facts.terms}`}</span>}
+          <span className="terms-line">{facts.terms && ` · ${facts.terms}`}{" · "}</span>
+          <Link href={jobAddress(job.id)} onClick={remember} aria-label={`Details: ${job.title} at ${job.company}`}>Details</Link>
         </p>
       </div>
       <div className="where small">
@@ -180,8 +182,10 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
       </div>
       <div className="when small">
         {facts.when && <p>{facts.when}</p>}
-        <p><Link href={jobAddress(job.id)} onClick={remember} aria-label={`Details: ${job.title} at ${job.company}`}>Details</Link></p>
       </div>
+      {link && !job.closed && (
+        <OutLink href={link} className="apply-button" label={`Apply: ${job.title} at ${job.company}, on the employer's site (opens a new tab)`}>Apply</OutLink>
+      )}
     </article>
   );
 }
