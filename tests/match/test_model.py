@@ -32,6 +32,13 @@ def test_long_text_is_cut_and_still_ends():
     assert pieces("nurse " * 100, 8) == ["[CLS]", *["nurse"] * 6, "[SEP]"]
 
 
+def test_a_persons_words_are_not_remembered():
+    read = m.Tokenizer(VOCAB)
+    read("nurse", 8)
+    assert read("Quillfeather nurse", 8, remember=False) == [2, 1, 10, 3]
+    assert read._pieces.cache_info().currsize == 1
+
+
 def test_the_model_reads_points_or_the_start_of_the_text():
     points = ["Do the first thing well " * 5, "Do the second thing well " * 5]
     assert m.reads("Nurse", points, "text") == "Nurse. " + " ".join(points)

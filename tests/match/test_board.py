@@ -1,5 +1,6 @@
 """Scoring every job for one person."""
 
+import tracemalloc
 import zlib
 
 import numpy as np
@@ -147,6 +148,23 @@ def test_wants_are_split():
     ]
     assert len(b.wants(", ".join(f"job{i}" for i in range(20)))) == b.MOST_WANTS
     assert b.wants("the, and") == []
+    assert b.wants("OR nurse, ICU or OR nurse") == ["OR nurse", "ICU", "OR nurse"]  # an operating room nurse
+    assert best(built(), "", "C++or Java, React") != []
+
+
+def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):
+    monkeypatch.setattr(b, "BLOCK", 50)
+    vocab = [f"skill{i}" for i in range(1500)]
+    rng = np.random.default_rng(0)
+    board = b.Board()
+    board.put(rows({i: (f"C{i}", "Role", " ".join(rng.choice(vocab, 200))) for i in range(1, 400)}))
+    places = sum(len(block.terms) for block in board._blocks)
+    asked = b.ask(" ".join(vocab), "", None)
+    tracemalloc.start()
+    got = board.match(asked, np.arange(1, 400))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert got and peak < 20 * places  # noting down every place of every word takes over 60 bytes for each
 
 
 def test_a_job_with_no_words_does_no_harm():

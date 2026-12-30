@@ -1,9 +1,10 @@
 """POST /api/match: the public jobs that fit a résumé, best first, under the same filters as /api/jobs.
 
-The body is {"resume": text, "want": text}, either may be empty. The page removes the name, contact lines, schools and
-dates before sending it. Here the text is used to work out the list and dropped: it is never written to the database, a
-file or a log. What was worked out from it (word counts, the model's numbers, the list of job ids) stays in memory for
-RECENT seconds under a hash of the text, so that the next page of the list is quick.
+The body is {"resume": text, "want": text}, either may be empty. The page takes out what looks like the name, contact
+details, schools and dates before sending it. Here the text is used to work out the list and dropped: it is never written
+to the database, a file or a log. What was worked out from it (its separate words and how often each is used, the model's
+numbers, the list of jobs) stays in memory for at most 5 minutes under a hash of the text, so that the next page of the
+list is quick.
 
 Every public job's match row is kept in memory, brought up to date every REFRESH seconds. Which jobs may be shown is
 asked of the database each time, so a job that closed or was hidden never appears.
@@ -39,7 +40,8 @@ REFRESH = 60  # seconds between looks for new and changed rows
 OVERLAP = timedelta(minutes=2)  # rows are asked for again from this long before the last one, in case one came late
 SWEEP = 3600  # seconds between looks for rows that are gone
 CHUNK = 2000  # rows per query
-RECENT = 300  # seconds a list is remembered
+RECENT = 240  # seconds a list is remembered; it is gone at the next REFRESH after that
+MOSTLY = 0.8  # matching starts once this share of the open jobs is loaded
 WAITING = 8  # matches that may wait for their turn; one runs at a time, as there is one processor core
 
 _CHANGED = """
@@ -80,6 +82,7 @@ class Keeper:
         except Exception as exc:  # words and titles still work without it
             log.error("the language model didn't load: %s", type(exc).__name__)
         while not self._stop.is_set():
+            forget_old()
             try:
                 self.refresh()
             except Exception as exc:  # most likely the database is starting; the next try is soon
@@ -103,7 +106,10 @@ class Keeper:
                 there = conn.execute("SELECT string_agg(int8send(job_id), ''::bytea) AS ids FROM job_match").fetchone()
             self.board.drop(self.board.ids() - set(_numbers(there["ids"]).tolist()))
             self._swept = time.monotonic()
-        self.ready = self.ready or len(self.board) > 0
+        if not self.ready and len(self.board):  # the poller may still be writing the first rows
+            with db.connect() as conn:
+                jobs = conn.execute("SELECT count(*) AS n FROM jobs WHERE public AND closed_at IS NULL").fetchone()["n"]
+            self.ready = len(self.board) >= MOSTLY * jobs
 
 
 class _Recent:
@@ -116,11 +122,16 @@ class _Recent:
 
     def get(self, key: bytes):
         """The thing, or None."""
+        self.expire()
+        with self._lock:
+            return self._kept.get(key, (0, None))[1]
+
+    def expire(self) -> None:
+        """Forget what is older than RECENT (the oldest are first)."""
         now = time.monotonic()
         with self._lock:
             while self._kept and next(iter(self._kept.values()))[0] < now:
                 self._kept.popitem(last=False)
-            return self._kept.get(key, (0, None))[1]
 
     def put(self, key: bytes, value) -> None:
         """Keep a thing."""
@@ -133,6 +144,14 @@ class _Recent:
 
 keeper = Keeper()
 _people, _lists = _Recent(64), _Recent(128)
+
+
+def forget_old() -> None:
+    """Drop what was worked out for people more than RECENT seconds ago, also when nobody asks again."""
+    _people.expire()
+    _lists.expire()
+
+
 _waiting = threading.BoundedSemaphore(WAITING)
 _turn = threading.Lock()
 
@@ -158,6 +177,7 @@ def read_body(raw: bytes) -> tuple[str, str]:
     resume, want = sent.get("resume") or "", sent.get("want") or ""
     if not isinstance(resume, str) or not isinstance(want, str):
         raise BadQuery("resume and want must be text")
+    resume, want = (s.encode("utf-8", "ignore").decode() for s in (resume, want))  # drops half an emoji
     if len(resume) > MAX_RESUME:
         raise BadQuery(f"resume must be at most {MAX_RESUME:,} characters")
     if len(want) > MAX_WANT:
@@ -168,8 +188,9 @@ def read_body(raw: bytes) -> tuple[str, str]:
 
 
 async def answer(request: Request, read_query: Callable[[], Query]):
-    """The reply to one request (read_query checks its filters): one page of the jobs that fit, best first: {jobs, reading, total_estimate}. Each job also has `why` (the
-    person's own words that its posting has) and `copies` (the same posting in other places)."""
+    """The reply to one request (read_query checks its filters): one page of the jobs that fit, best first, as
+    {jobs, reading, total_estimate}. Each job also has `why` (the person's own words that its posting has) and `copies`
+    (the same posting in other places)."""
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         return replies.error(415, "not_json", "Send JSON.")
     raw = bytearray()

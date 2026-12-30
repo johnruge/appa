@@ -16,7 +16,7 @@ CREATE TABLE job_match (
 ALTER TABLE job_match ALTER COLUMN terms SET STORAGE EXTERNAL, ALTER COLUMN counts SET STORAGE EXTERNAL,
   ALTER COLUMN vec SET STORAGE EXTERNAL;
 CREATE INDEX job_match_changed ON job_match (changed_at, job_id);
-CREATE INDEX job_match_reads ON job_match (reads) WHERE vec IS NOT NULL;
+CREATE INDEX job_match_reads ON job_match (reads);
 CREATE INDEX job_match_unread ON job_match (job_id DESC) WHERE vec IS NULL;
 GRANT SELECT, INSERT, UPDATE, DELETE ON job_match TO appa_poller;
 GRANT SELECT ON job_match TO appa_web;

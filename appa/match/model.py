@@ -95,11 +95,13 @@ class Tokenizer:
             at = end
         return tuple(out)
 
-    def __call__(self, text: str, most: int) -> list[int]:
-        """The numbers of a text's pieces, cut to `most` with the start and end marks."""
+    def __call__(self, text: str, most: int, remember: bool = True) -> list[int]:
+        """The numbers of a text's pieces, cut to `most` with the start and end marks. Words are remembered to save
+        time, but not a person's."""
+        pieces = self._pieces if remember else self._cut
         out = [self._start]
         for word in _runs(_clean(text)):
-            out += self._pieces(word)
+            out += pieces(word)
             if len(out) >= most:
                 break
         return [*out[: most - 1], self._end]
@@ -132,9 +134,9 @@ class Model:
         self._tokens = Tokenizer(json.loads((folder / "tokenizer.json").read_text())["model"]["vocab"])
         self._lock = threading.Lock()
 
-    def _run(self, texts: list[str], most: int) -> np.ndarray:
+    def _run(self, texts: list[str], most: int, remember: bool = True) -> np.ndarray:
         """One batch: each text's first DIM numbers, scaled to length 1."""
-        ids = [self._tokens(t, most) for t in texts]
+        ids = [self._tokens(t, most, remember) for t in texts]
         width = max(map(len, ids))
         table = np.array([i + [0] * (width - len(i)) for i in ids], dtype=np.int64)
         feed = {"input_ids": table, "attention_mask": (table != 0).astype(np.int64), "token_type_ids": table * 0}
@@ -156,7 +158,7 @@ class Model:
 
     def ask(self, text: str) -> np.ndarray:
         """The numbers of a résumé, or of what someone wants, to compare with the jobs'."""
-        return self._run([ASK + text], ASK_TOKENS)[0]
+        return self._run([ASK + text], ASK_TOKENS, remember=False)[0]
 
 
 def unit(v: np.ndarray) -> np.ndarray:

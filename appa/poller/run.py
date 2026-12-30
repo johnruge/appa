@@ -366,6 +366,8 @@ class Poller:
             with self.pool.connection() as conn:
                 done = matching.fill(conn, self.settings.match_batch)
             self._matched_at = now if done < self.settings.match_batch else None
+            if done == self.settings.match_batch:
+                return done  # every job gets its words before the slow part: the website waits for them
         return done + (matching.read(self.pool, reader, self.settings.read_batch) if reader else 0)
 
     def _match_loop(self, stop: threading.Event) -> None:

@@ -38,6 +38,7 @@ def match(site, monkeypatch):
     _write(site.pg, site.ids)
     keeper = matching.Keeper()
     keeper.refresh()
+    keeper.ready = True  # these are fewer rows than it waits for
     monkeypatch.setattr(matching, "keeper", keeper)
     monkeypatch.setattr(matching, "_people", matching._Recent(64))
     monkeypatch.setattr(matching, "_lists", matching._Recent(64))
@@ -115,14 +116,24 @@ def test_it_has_its_own_limit(match):
     assert codes[:20] == [200] * 20 and codes[-1] == 429
 
 
-def test_nothing_of_the_resume_is_kept_or_logged(match, caplog):
+def test_half_an_emoji_does_no_harm(match):
+    sent = b'{"resume": "CUDA vLLM \\ud83d", "want": "\\udc00 engineer"}'  # a text cut in the middle of one
+    r = match.site.post("/api/match", content=sent, headers={"Content-Type": "application/json"})
+    assert r.status_code == 200 and r.json()["jobs"][0]["id"] == match.site.ids["swe"]
+
+
+def test_nothing_of_the_resume_is_kept_or_logged(match, caplog, monkeypatch):
     caplog.set_level(logging.DEBUG)
     r = match(want="SECRET-WISH engineer")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
     assert "SECRET-RESUME" not in caplog.text and "SECRET-WISH" not in caplog.text
     assert MARKER not in r.text
-    kept = repr([vars(x) for x in (*matching._people._kept.values(), *matching._lists._kept.values()) if hasattr(x, "__dict__")])
-    assert "SECRET" not in kept
+    held = [value for cache in (matching._people, matching._lists) for _, value in cache._kept.values()]
+    assert len(held) == 2 and "vLLM" in repr(held) and "language models with" not in repr(held)  # words, not the text...
+    later = matching.time.monotonic() + matching.RECENT + 1
+    monkeypatch.setattr(matching.time, "monotonic", lambda: later)
+    matching.forget_old()  # ...and those go by themselves
+    assert not matching._people._kept and not matching._lists._kept
     with match.site.pg.connect() as c:
         for t in ("jobs", "job_match", "job_text", "title_words"):
             assert c.execute(f"SELECT count(*) AS n FROM {t} x WHERE x::text LIKE '%SECRET-%'").fetchone()["n"] == 0
@@ -148,6 +159,38 @@ def test_until_the_rows_are_loaded_it_says_so(site, monkeypatch):
     monkeypatch.setattr(matching, "keeper", matching.Keeper())
     r = site.post("/api/match", json={"resume": RESUME})
     assert r.status_code == 503 and r.json()["error"]["code"] == "starting" and r.headers["retry-after"]
+
+
+def test_it_waits_until_most_jobs_have_a_row(site, monkeypatch):
+    _write(site.pg, site.ids)
+    keeper = matching.Keeper()
+    keeper.refresh()
+    assert len(keeper.board) == len(TEXTS) and not keeper.ready  # the poller has only begun
+    with site.pg.connect() as c:
+        for (i,) in [(i,) for name, i in site.ids.items() if not name.startswith("source") and name not in TEXTS]:
+            r, _ = b.job_row(i, "Acme", "Software Engineer", [], "")
+            c.execute("INSERT INTO job_match (job_id, kin, terms, counts, reads, source, version, changed_at) "
+                      "VALUES (%s, %s, %s, %s, '', '', 1, now())", (r.job_id, r.kin, r.terms, r.counts))  # fmt: skip
+        c.commit()
+    keeper.refresh()
+    assert keeper.ready
+
+
+def test_the_loop_forgets_people_and_keeps_going_when_the_database_is_away(monkeypatch):
+    keeper, turns = matching.Keeper(), []
+    monkeypatch.setattr(matching.model, "load", lambda: None)
+    monkeypatch.setattr(matching, "forget_old", lambda: turns.append("forget"))
+
+    def refresh():
+        turns.append("read")
+        if turns.count("read") == 2:
+            keeper._stop.set()
+        raise OSError("no database")
+
+    monkeypatch.setattr(keeper, "refresh", refresh)
+    monkeypatch.setattr(keeper._stop, "wait", lambda _: None)
+    keeper._loop()
+    assert turns == ["forget", "read"] * 2
 
 
 def test_too_many_at_once_are_told_to_wait(match, monkeypatch):

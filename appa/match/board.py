@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -137,13 +137,20 @@ class Board:
 
     @staticmethod
     def _packed(blocks: list[_Block]) -> list[_Block]:
-        """Small and half-empty blocks put together once there are several, so their number stays low."""
-        loose = [b for b in blocks if b.live.sum() < BLOCK / 2]
-        if len(loose) < 8:
-            return [b for b in blocks if b.live.any()]
-        rows = [r for b in loose for r in b.rows()]
-        full = [b for b in blocks if b.live.sum() >= BLOCK / 2]
-        return full + [_Block(rows[at : at + BLOCK]) for at in range(0, len(rows), BLOCK)]
+        """The blocks without the space of jobs that are gone, once that is a quarter of a block, and small blocks put
+        together once there are several, so that both the memory and the number of blocks stay low."""
+        blocks = [b for b in blocks if b.live.any()]
+        blocks = [_Block(b.rows()) if len(b.ids) > BLOCK / 8 and b.live.mean() < 0.75 else b for b in blocks]
+        small = sorted((b for b in blocks if len(b.ids) < BLOCK / 2), key=lambda b: len(b.ids))
+        if len(small) < 8:
+            return blocks
+        out = [b for b in blocks if len(b.ids) >= BLOCK / 2]
+        while small:  # one at a time, as the rows are in memory twice meanwhile
+            rows: list[Row] = []
+            while small and len(rows) + len(small[0].ids) <= BLOCK:
+                rows += small.pop(0).rows()
+            out.append(_Block(rows))
+        return out
 
     # ---- scoring --------------------------------------------------------------------------------------------
 
@@ -153,11 +160,9 @@ class Board:
         keep = [b.live & np.isin(b.ids, allowed) for b in blocks]
         if not any(k.any() for k in keep):
             return []
-        want = list(dict.fromkeys(t for w in asked.wants for t in w))
-        names = list(dict.fromkeys([*asked.words, *want]))
-        hits = _Hits(blocks, names)
-        weight = hits.weights(asked.words or dict.fromkeys(want, 1))
-        parts = {"words": hits.bm25(weight)}
+        want = dict.fromkeys((t for w in asked.wants for t in w), 1)
+        hits = _Hits(blocks, asked.words or want, want)
+        parts = {"words": hits.bm25()}
         if asked.wants:
             parts["title"] = hits.in_titles(asked.wants)
         if asked.meaning is not None:
@@ -175,7 +180,7 @@ class Board:
         _, first, size = np.unique(kin[at], return_index=True, return_counts=True)
         order = np.argsort(first)[:most]
         best = at[first[order]]
-        why = hits.why(best, weight, asked.written)
+        why = hits.why(best, asked.written)
         return [
             Fit(int(ids[i]), round(float(score[i]), 4), w, int(n) - 1)
             for i, w, n in zip(best, why, size[order], strict=True)
@@ -183,60 +188,39 @@ class Board:
 
 
 class _Hits:
-    """Where a person's words are in the jobs: for each place, which word, which job, and how much it counts there."""
+    """Where the words that count for a person are in the jobs: for each place, which word, which job, and how much it
+    counts there. The words are chosen first, by counting the jobs each is in: noting down every place of every common
+    word of a long résumé would take more memory than the server has."""
 
-    def __init__(self, blocks: Iterable[_Block], names: list[str]):
-        """Find every use of `names` (stems) in the live jobs."""
-        self.names = names
-        keys = words.hashed(names)
-        order = np.argsort(keys)
-        sorted_keys = keys[order]
-        likely = np.zeros(1 << 16, dtype=bool)  # by the hash's low half: passes over nearly every other word at once
-        likely[keys & 0xFFFF] = True
-        word, job, count, length, live = [], [], [], [], []
-        offset = 0
-        for b in blocks:
-            if len(keys):
-                at = np.flatnonzero(likely[b.terms & 0xFFFF])
-                found = np.minimum(np.searchsorted(sorted_keys, b.terms[at]), len(keys) - 1)
-                same = sorted_keys[found] == b.terms[at]
-                at, found = at[same], found[same]
-                row = np.searchsorted(b.starts, at, side="right") - 1
-                on = b.live[row]
-                word.append(order[found[on]])
-                job.append(row[on] + offset)
-                count.append(b.counts[at[on]])
-            length.append(b.length)
-            live.append(b.live)
-            offset += len(b.ids)
+    def __init__(self, blocks: Sequence[_Block], asked: dict[str, int], want: Iterable[str]):
+        """Find the strongest of the words in `asked` (stems, and how often each is used) and every one in `want`."""
+        want = set(want)
+        names = list(dict.fromkeys([*asked, *want]))
+        in_jobs = np.zeros(len(names), dtype=np.int64)
+        for _, word, _ in _found(blocks, names):
+            in_jobs += np.bincount(word, minlength=len(names))
+        live = np.concatenate([b.live for b in blocks])
+        self.length = np.concatenate([b.length for b in blocks])
+        self.jobs = int(live.sum())
+        rare = np.log1p((self.jobs - in_jobs + 0.5) / (in_jobs + 0.5)) * (in_jobs > 0)
+        telling = in_jobs < max(TOO_COMMON * self.jobs, FEW)
+        weight = _weights([asked.get(name, 0) if t else 0 for name, t in zip(names, telling, strict=True)], rare)
+
+        kept = [i for i, name in enumerate(names) if weight[i] > 0 or (name in want and in_jobs[i])]
+        self.names = [names[i] for i in kept]
+        self.rare, self.weight = rare[kept], weight[kept]
+        found = list(_found(blocks, self.names))
         none = np.zeros(0, dtype=np.int64)
-        self.word = np.concatenate(word) if word else none
-        self.job = np.concatenate(job) if job else none
-        count_ = np.concatenate(count) if count else none.astype(np.uint8)
-        self.title = (count_ & words.IN_TITLE) > 0
-        self.length = np.concatenate(length)
-        on_board = np.concatenate(live)
-        self.jobs = int(on_board.sum())
-        in_jobs = np.bincount(self.word, minlength=len(names))
-        self.rare = np.log1p((self.jobs - in_jobs + 0.5) / (in_jobs + 0.5)) * (in_jobs > 0)
-        self.telling = in_jobs < max(TOO_COMMON * self.jobs, FEW)
-        used = (count_ & words.MOST).astype(np.float64)
-        usual = self.length[on_board].sum() / max(self.jobs, 1)
+        self.job, self.word = (np.concatenate([none, *(f[n] for f in found)]) for n in (0, 1))
+        count = np.concatenate([none.astype(np.uint8), *(f[2] for f in found)])
+        self.title = (count & words.IN_TITLE) > 0
+        used = (count & words.MOST).astype(np.float64)
+        usual = self.length[live].sum() / max(self.jobs, 1)
         self.pull = used * (K1 + 1) / (used + K1 * (1 - B + B * self.length[self.job] / max(usual, 1e-9)))
 
-    def weights(self, asked: dict[str, int]) -> np.ndarray:
-        """How much each word matters for this person: rarer and more often used is more, and only the strongest."""
-        out = np.zeros(len(self.names))
-        for i, name in enumerate(self.names):
-            if name in asked and self.telling[i]:
-                out[i] = min(1 + math.log(asked[name]), 2.5) * self.rare[i]
-        if np.count_nonzero(out) > MOST_WORDS:
-            out[np.argsort(-out)[MOST_WORDS:]] = 0
-        return out
-
-    def bm25(self, weight: np.ndarray) -> np.ndarray:
+    def bm25(self) -> np.ndarray:
         """Each job's word score. Rarity counts on both sides, as in tf-idf."""
-        return np.bincount(self.job, (weight * self.rare)[self.word] * self.pull, minlength=len(self.length))
+        return np.bincount(self.job, (self.weight * self.rare)[self.word] * self.pull, minlength=len(self.length))
 
     def in_titles(self, wants: Iterable[Sequence[str]]) -> np.ndarray:
         """For each job, how much of the best-matching want its title has, rare words counting more."""
@@ -244,16 +228,16 @@ class _Hits:
         at = {name: i for i, name in enumerate(self.names)}
         for want in wants:
             mine = np.zeros(len(self.names))
-            for term in want:
-                mine[at[term]] = self.rare[at[term]]
+            for i in {at[term] for term in want if term in at}:  # (a word no job has says nothing)
+                mine[i] = self.rare[i]
             if mine.sum() > 0:
                 got = np.bincount(self.job[self.title], mine[self.word[self.title]], minlength=len(self.length))
                 best = np.maximum(best, got / mine.sum())
         return best
 
-    def why(self, jobs: np.ndarray, weight: np.ndarray, written: dict[str, str]) -> list[tuple[str, ...]]:
+    def why(self, jobs: np.ndarray, written: dict[str, str]) -> list[tuple[str, ...]]:
         """For each of these jobs, the person's words that brought it up most."""
-        value = (weight * self.rare)[self.word] * self.pull
+        value = (self.weight * self.rare)[self.word] * self.pull
         mine = np.isin(self.job, jobs) & (value > 0)
         by_job: dict[int, list[tuple[float, str]]] = {}
         for job, word, v in zip(self.job[mine].tolist(), self.word[mine].tolist(), value[mine].tolist(), strict=True):
@@ -263,12 +247,41 @@ class _Hits:
             told: list[str] = []
             for _, word in sorted(by_job.get(job, ())):
                 low = word.lower()
-                if low not in _DULL and not any(
-                    low in t.lower() or t.lower() in low for t in told
-                ):  # not both "CI/CD" and "CD"
-                    told.append(word)
+                if low in _DULL or any(low in t.lower() or t.lower() in low for t in told):
+                    continue  # not both "CI/CD" and "CD"
+                told.append(word)
             out.append(tuple(told[:WHY]))
         return out
+
+
+def _found(blocks: Iterable[_Block], names: list[str]) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """Every use of `names` (stems) in the live jobs, a block at a time: which job (counted over all blocks), which
+    name, and its count."""
+    keys = words.hashed(names)
+    order = np.argsort(keys)
+    sorted_keys = keys[order]
+    likely = np.zeros(1 << 16, dtype=bool)  # by the hash's low half: passes over nearly every other word at once
+    likely[keys & 0xFFFF] = True
+    offset = 0
+    for b in blocks:
+        if len(keys):
+            at = np.flatnonzero(likely[b.terms & 0xFFFF])
+            found = np.minimum(np.searchsorted(sorted_keys, b.terms[at]), len(keys) - 1)
+            same = sorted_keys[found] == b.terms[at]
+            at, found = at[same], found[same]
+            row = np.searchsorted(b.starts, at, side="right") - 1
+            on = b.live[row]
+            yield row[on] + offset, order[found[on]], b.counts[at[on]]
+        offset += len(b.ids)
+
+
+def _weights(uses: Sequence[int], rare: np.ndarray) -> np.ndarray:
+    """How much each word matters for a person who uses it so often: rarer and more often used is more, and only the
+    strongest count."""
+    out = np.array([min(1 + math.log(n), 2.5) if n else 0.0 for n in uses]) * rare
+    if np.count_nonzero(out) > MOST_WORDS:
+        out[np.argsort(-out)[MOST_WORDS:]] = 0
+    return out
 
 
 def _near(blocks: Iterable[_Block], asked: np.ndarray) -> np.ndarray:
@@ -308,7 +321,9 @@ def _sum(parts: dict[str, np.ndarray], shares: dict[str, float], chosen: np.ndar
 
 def wants(text: str) -> list[str]:
     """What someone says they want, one kind of job each: "ML engineer, data analyst or MLOps" is three."""
-    out = [" ".join(p.split()) for p in re.split(r"[,;\n|]|\bor\b", text, flags=re.I)]
+    # "or" parts two wishes only between them: "OR nurse" is an operating room nurse
+    parts = re.split(r"[,;\n|]|(?<=[^\s,;|])\s+or\s+", text, flags=re.I)
+    out = [" ".join(p.split()) for p in parts]
     return [p for p in out if words.words(p)][:MOST_WANTS]
 
 

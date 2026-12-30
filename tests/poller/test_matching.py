@@ -101,7 +101,12 @@ def test_a_backlog_is_worked_in_batches_newest_first(poller, pg, board):
     _load(poller, pg, board, [gh(i, title=f"Analyst I, Team {i}", location="Boston, MA", description=ABOUT + f"Task {i}.") for i in range(1, 6)])  # fmt: skip
     poller.settings = dataclasses.replace(poller.settings, match_batch=2, read_batch=1)
     model = Counting()
-    assert [poller.match_jobs(model) for _ in range(6)] == [3, 3, 2, 1, 1, 0]
+    done, read = [], []
+    for _ in range(8):
+        done.append(poller.match_jobs(model))
+        read.append(len(model.read))
+    assert done == [2, 2, 2, 1, 1, 1, 1, 0]  # the words of all five first...
+    assert read == [0, 0, 1, 2, 3, 4, 5, 5]  # ...then the slow part
     assert len(model.read) == 5
 
 
