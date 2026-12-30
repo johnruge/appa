@@ -92,4 +92,4 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
   );
 }
 
-const ABOUT = "PDF or Word, read on your device. We take out what looks like your name and contact details, and send only the rest to find your jobs. It isn't stored on our server; this browser remembers it until you remove it.";
+const ABOUT = "PDF or Word, read on your device. We take out what looks like your name and contact details and send only the rest to find your jobs. We don't store it; this browser keeps it until you remove it.";
