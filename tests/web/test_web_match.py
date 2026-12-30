@@ -6,6 +6,7 @@ import logging
 import numpy as np
 import psycopg
 import pytest
+from psycopg import sql
 from webseed import MARKER
 
 from appa.match import board as b
@@ -135,8 +136,9 @@ def test_nothing_of_the_resume_is_kept_or_logged(match, caplog, monkeypatch):
     matching.forget_old()  # ...and those go by themselves
     assert not matching._people._kept and not matching._lists._kept
     with match.site.pg.connect() as c:
+        find = sql.SQL("SELECT count(*) AS n FROM {} x WHERE x::text LIKE '%SECRET-%'")
         for t in ("jobs", "job_match", "job_text", "title_words"):
-            assert c.execute(f"SELECT count(*) AS n FROM {t} x WHERE x::text LIKE '%SECRET-%'").fetchone()["n"] == 0
+            assert c.execute(find.format(sql.Identifier(t))).fetchone()["n"] == 0
 
 
 def test_new_changed_and_deleted_rows_are_picked_up(match, monkeypatch):

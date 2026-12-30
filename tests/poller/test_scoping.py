@@ -8,6 +8,7 @@ from datetime import timedelta
 import httpx
 import pytest
 from pollhelp import add_board, add_list, gh, jobs, read
+from psycopg import sql
 
 from appa import feeds
 from appa.feeds import Detail
@@ -174,7 +175,7 @@ def test_a_saved_job_is_dropped_when_its_text_asks_for_years(poller, pg, board):
     assert jobs(pg) == {} and passed(pg)["greenhouse:1"]["why"] == "level"
     with pg.connect("poller") as c:  # nothing of it is left behind
         for table in ("job_text", "job_sightings", "job_evidence"):
-            assert c.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"] == 0
+            assert c.execute(sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table))).fetchone()["n"] == 0
 
 
 def test_an_unclear_job_is_hidden_until_its_page_says_where_it_is(poller, pg, board, pages):

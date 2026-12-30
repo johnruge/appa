@@ -1,5 +1,7 @@
 """`appa reset-jobs`: every job goes, every source stays and is read afresh."""
 
+from psycopg import sql
+
 from appa import cli
 from appa.store import reset
 
@@ -40,7 +42,9 @@ def test_reset_deletes_every_job_and_reads_every_source_afresh(pg, monkeypatch):
     assert reset.run("_APPA_TEST_OWNER") == (1, 2)
     with pg.connect("poller") as c:
         for table in ("jobs", "job_sightings", "job_text", "job_evidence", "poll_runs", "title_words"):
-            assert c.execute(f"SELECT count(*) AS n FROM {table}").fetchone()["n"] == 0, table
+            assert (
+                c.execute(sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table))).fetchone()["n"] == 0
+            ), table
         src = c.execute("SELECT * FROM sources WHERE id = %s", (sid,)).fetchone()
         assert src["backfilled"] is False  # the next read is a backfill: old jobs keep their own dates
         assert (src["last_ok_at"], src["last_count"], src["failures"], src["last_error"]) == (None, None, 0, None)
