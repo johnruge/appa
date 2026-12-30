@@ -9,9 +9,10 @@ import {
 import {
   familyName, formatCount, formatDay, jobsCount, jobTypeName, LEVEL_NAMES, sponsorshipName, todayInNewYork, workplaceName,
 } from "./format.ts";
-import { Chip } from "./parts.tsx";
+import { Chip, Icon } from "./parts.tsx";
+import { PayBox } from "./PayBox.tsx";
 import { PlaceBox } from "./PlaceBox.tsx";
-import { countryName, MAX_PLACES, type Place, placeName, suggest } from "./places.ts";
+import { countryName, type Place, placeName } from "./places.ts";
 
 export type Kind = "level" | "field" | "place" | "window" | "visa" | "workplace" | "type" | "pay" | "citizenship";
 
@@ -20,13 +21,12 @@ const LABELS: Record<Kind, string> = {
   pay: "Pay", citizenship: "Citizenship",
 };
 const KINDS = Object.keys(LABELS) as Kind[];
-const IN_ROW = 6; // the first six always have a button; the others get one while they are on
+const IN_ROW = 6; // the first six always have a button; the others get one while they are on or open
 
 const WINDOW_NAMES: Record<string, string> = {
-  "1d": "Last 24 hours", "3d": "Last 3 days", week: "This week", month: "This month", "90d": "Last 3 months", all: "Any time",
+  all: "Any time", "1d": "Last 24 hours", "3d": "Last 3 days", week: "This week", month: "This month", "90d": "Last 3 months",
 };
 const OLDER_WINDOWS: Record<string, string> = { "7d": "Last 7 days", "30d": "Last 30 days" }; // only addresses have these
-const SALARIES = [40_000, 60_000, 80_000, 100_000, 120_000, 150_000];
 const SHORT_VISA: Record<string, string> = { unknown: "Visa not stated", yes: "Sponsors visas", no: "Doesn't sponsor visas" };
 
 /** A window in words: "Last 3 months", "November 2026", "Dec 20, 2026". */
@@ -94,7 +94,7 @@ function useNarrow(): boolean {
 type Props = {
   filters: Filters;
   facets: Facets | null;
-  places?: Place[]; // for the location box and its usual places
+  places?: Place[]; // for the location box
   total?: number | null; // how many jobs match now; null while that is loading
   set: (next: Filters) => void;
   start?: Kind; // the list that is open at first; none unless a test asks
@@ -104,8 +104,11 @@ type Props = {
 export function FilterBar({ filters: f, facets, places = [], total = null, set, start }: Props) {
   const [open, setOpen] = useState<Kind | "all" | null>(start ?? null);
   const narrow = useNarrow();
-  const row = KINDS.filter((kind, i) => i < IN_ROW || buttonWords(f, kind).on);
-  const close = () => setOpen(null);
+  const row = KINDS.filter((kind, i) => i < IN_ROW || kind === open || buttonWords(f, kind).on);
+  const close = () => {
+    settle();
+    setOpen(null);
+  };
   const choices = (kind: Kind) => <Choices kind={kind} f={f} facets={facets} places={places} set={set} />;
   const everything = { ...DEFAULTS, q: f.q, levelWords: f.levelWords };
 
@@ -119,7 +122,7 @@ export function FilterBar({ filters: f, facets, places = [], total = null, set, 
             <Opener key={kind} label={LABELS[kind]} open={list} onClose={close} button={
               <button type="button" className="pill" data-on={on || undefined} aria-haspopup="dialog" aria-expanded={open === kind}
                 aria-label={on ? `${LABELS[kind]}: ${words}` : undefined} onClick={() => setOpen(open === kind ? null : kind)}>
-                {words}<Arrow />
+                {words}<Icon name="arrow" />
               </button>
             }>
               <div className="body" data-kind={kind}>{choices(kind)}</div>
@@ -143,6 +146,11 @@ export function FilterBar({ filters: f, facets, places = [], total = null, set, 
       )}
     </section>
   );
+}
+
+/** Leave the box being typed in, if any: a typed amount applies when its box is left, and closing a list leaves it. */
+function settle() {
+  if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
 }
 
 /** A button with a list under it. The list closes on Escape, on a click elsewhere, and when the focus moves on. */
@@ -202,7 +210,10 @@ function Sheet({ title, full, onClose, foot, children }: {
   title: string; full: boolean; onClose: () => void; foot: (done: () => void) => ReactNode; children: ReactNode;
 }) {
   const box = useRef<HTMLDialogElement>(null);
-  const done = () => box.current?.close(); // the browser gives the focus back to the button that opened it
+  const done = () => {
+    settle();
+    box.current?.close(); // the browser gives the focus back to the button that opened it
+  };
   useEffect(() => {
     if (box.current && !box.current.open) box.current.showModal();
   }, []);
@@ -210,7 +221,7 @@ function Sheet({ title, full, onClose, foot, children }: {
     <dialog ref={box} className={full ? "sheet" : "sheet low"} aria-label={title} onClose={onClose}
       onClick={(e) => { if (e.target === e.currentTarget) done(); /* the dimmed page around it */ }}>
       <div className="inside">
-        <header><h2>{title}</h2><button type="button" className="shut" aria-label="Close" onClick={done}>×</button></header>
+        <header><h2>{title}</h2><button type="button" className="boxed shut" aria-label="Close" onClick={done}><Icon name="cross" /></button></header>
         <div className="body">{children}</div>
         {foot(done)}
       </div>
@@ -230,18 +241,13 @@ function Foot({ total, reset, done, label }: { total: number | null; reset: () =
   );
 }
 
-/** The small arrow on a button that opens a list; it turns over while the list is open. */
-const Arrow = () => (
-  <svg className="arrow" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
-);
-
-type OptionProps = { on: boolean; name: string; count?: string; group?: string; off?: boolean; onChange: () => void };
+type OptionProps = { on: boolean; name: string; count?: string; group?: string; onChange: () => void };
 
 /** One choice: a checkbox, or a radio button when only one of its group can be on. */
-function Option({ on, name, count, group, off, onChange }: OptionProps) {
+function Option({ on, name, count, group, onChange }: OptionProps) {
   return (
     <label className="option">
-      <input type={group ? "radio" : "checkbox"} name={group} checked={on} disabled={off} onChange={onChange} />
+      <input type={group ? "radio" : "checkbox"} name={group} checked={on} onChange={onChange} />
       <span>{name}</span>
       {count && <span className="count">{count}</span>}
     </label>
@@ -269,15 +275,8 @@ function Choices({ kind, f, facets, places, set }: ChoicesProps) {
       return boxes(WORKPLACE, f.workplace, "workplace", workplaceName, (workplace) => ({ workplace }));
     case "type":
       return boxes(JOB_TYPES, f.jobType, "job_type", jobTypeName, (jobType) => ({ jobType }));
-    case "pay": {
-      const amounts = f.salaryMin === null || SALARIES.includes(f.salaryMin) ? SALARIES : [f.salaryMin, ...SALARIES];
-      return (
-        <>
-          <Option group={group} on={f.salaryMin === null} name="Any pay" onChange={() => set({ ...f, salaryMin: null })} />
-          {amounts.map((n) => <Option key={n} group={group} on={f.salaryMin === n} name={`${salaryName(n)} a year`} onChange={() => set({ ...f, salaryMin: n })} />)}
-        </>
-      );
-    }
+    case "pay":
+      return <PayBox value={f.salaryMin} onChange={(salaryMin) => set({ ...f, salaryMin })} />;
     case "window": {
       const own = f.window in WINDOW_NAMES || recentMonths().includes(f.window) ? [] : [f.window]; // from an older address
       return (
@@ -285,25 +284,20 @@ function Choices({ kind, f, facets, places, set }: ChoicesProps) {
           {[...own, ...Object.keys(WINDOW_NAMES)].map((w) => (
             <Option key={w} group={group} on={f.window === w} name={windowName(w)} onChange={() => set({ ...f, window: w })} />
           ))}
-          <MonthBox window={f.window} onChange={(window) => set({ ...f, window })} />
+          <MonthOption group={group} window={f.window} onChange={(window) => set({ ...f, window })} />
         </>
       );
     }
-    case "place": {
-      const usual = suggest(places, "", [], 6).map((p) => p.place); // without counts: a place's is for the whole board, not this view
+    case "place":
       return (
         <>
           <PlaceBox places={places} chosen={f.place} onAdd={(p) => set({ ...f, place: [...f.place, p] })} />
           {(f.region || f.country) && (
             <Option on name={f.region ? placeName(`US-${f.region}`) : countryName(f.country)} onChange={() => set({ ...f, country: "", region: "" })} />
           )}
-          {[...f.place.filter((p) => !usual.includes(p)), ...usual].map((p) => (
-            <Option key={p} on={f.place.includes(p)} name={placeName(p)} off={!f.place.includes(p) && f.place.length >= MAX_PLACES}
-              onChange={() => set({ ...f, place: toggle(f.place, p) })} />
-          ))}
+          {f.place.map((p) => <Option key={p} on name={placeName(p)} onChange={() => set({ ...f, place: toggle(f.place, p) })} />)}
         </>
       );
-    }
     case "citizenship":
       return (
         <>
@@ -318,17 +312,18 @@ function Choices({ kind, f, facets, places, set }: ChoicesProps) {
   }
 }
 
-/** The "in one month" picker; choosing a month applies it, clearing it goes back to the default. */
-function MonthBox({ window, onChange }: { window: string; onChange: (window: string) => void }) {
-  const month = recentMonths().includes(window) ? window : "";
+/** The last choice of when: one month, picked from a menu. The button beside it picks the last whole month. */
+function MonthOption({ group, window, onChange }: { group: string; window: string; onChange: (window: string) => void }) {
+  const months = recentMonths();
+  const month = months.includes(window) ? window : "";
   return (
-    <label className="option">
-      <span className="unseen">In one month (New York time)</span>
-      <select className="month" value={month} onChange={(e) => onChange(e.target.value || DEFAULT_WINDOW)}>
-        <option value="">One month…</option>
-        {recentMonths().map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
+    <div className="option">
+      <input type="radio" name={group} aria-label="A specific month" checked={month !== ""} onChange={() => onChange(months[1] ?? DEFAULT_WINDOW)} />
+      <select className="month" aria-label="Which month (New York time)" value={month} onChange={(e) => onChange(e.target.value || DEFAULT_WINDOW)}>
+        <option value="">A specific month…</option>
+        {months.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
       </select>
-    </label>
+    </div>
   );
 }
 

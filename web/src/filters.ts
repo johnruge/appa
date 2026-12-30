@@ -22,7 +22,7 @@ export const DEFAULT_WINDOW = "90d";
 export const MAX_QUERY = 200; // the server cuts longer queries here
 export const PAGE_SIZE = 50; // jobs on a page: what the server sends when no limit is asked for
 export const MAX_PAGE = 200; // the server numbers pages up to here
-const MAX_SALARY = 10_000_000;
+export const MAX_SALARY = 10_000_000;
 const MAX_DEADLINE_DAYS = 366;
 
 export type Filters = {
