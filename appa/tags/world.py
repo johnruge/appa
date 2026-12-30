@@ -174,6 +174,11 @@ def city(name: str) -> City | None:
     return City(country, state or None, big, in_states, namesake)
 
 
+def towns() -> list[str]:
+    """The names, in lower case, that alone mean a big city in the U.S."""
+    return [n for n, v in _cities().items() if v.startswith("US") and "+" in v.split("\t", 1)[0]]
+
+
 @lru_cache(maxsize=1)
 def big_cities() -> re.Pattern:
     """Matches the name of any big city whose name alone is clear, as whole words with their capitals."""

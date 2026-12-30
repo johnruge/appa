@@ -35,6 +35,8 @@ export function BoardPage({ search }: { search: string }) {
   const turned = useRef(false); // a page link was used, and the list hasn't been shown from its top yet
   const latest = useRef(filters);
   latest.current = filters;
+  const typed = useRef(text);
+  typed.current = text;
   useTitle(filters.q.trim());
 
   // Back, Forward and links change the search, and the box must follow.
@@ -81,10 +83,11 @@ export function BoardPage({ search }: { search: string }) {
     go(boardAddress({ ...next, q: text, page: 1 }), { keepScroll: true });
   }
 
-  /** Match with this from now on, best first; or with nothing, newest first again. */
+  /** Match with this from now on, best first; or with nothing, newest first again. Reading a file takes a moment, so
+  this goes by the filters and the search as they are by then. */
   function match(next: typeof mine) {
     keepMine(next);
-    go(boardAddress({ ...filters, q: text, match: next !== null, page: 1 }), { keepScroll: true });
+    go(boardAddress({ ...latest.current, q: typed.current, match: next !== null, page: 1 }), { keepScroll: true });
   }
 
   /** Run the search now, without waiting for the pause. */

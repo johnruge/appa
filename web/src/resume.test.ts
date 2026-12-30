@@ -163,6 +163,27 @@ describe("clean", () => {
   });
 });
 
+describe("a header that hides who it is", () => {
+  const BODY = "\nExperience\nBuilt pipelines in Python 3.11 with the full team\nCourses 100/200, Django";
+  it.each([
+    ["Jonathan (Jon) Smith\n312-555-0199 | jsmith22@gmail.com"],
+    ["Resume of Maria Lopez\njds99@gmail.com"],
+    ["maria lopez\njds99@gmail.com | 555-201-3344"],
+    ["Maria Lopez\n312–555–0199\nm@example.com"],
+    ["Maria Lopez\n312/555/0199\nm@example.com"],
+    ["Maria Lopez\n123-45-6789\nm@example.com"],
+    ["Maria Lopez\n1201 W Fulton Market Apt 1203\nm@example.com"],
+    ["Maria Lopez\n742 Evergreen Terr.\nm@example.com"],
+  ])("%j", (header) => expect(clean(header + BODY)).toBe(BODY.trim()));
+  it("finds the name below the kind of work", () => {
+    expect(clean(`Data Analyst\nMaria Lopez\nq77@example.com${BODY}`)).toBe(`Data Analyst${BODY}`);
+  });
+  it("keeps work that looks like a name", () => {
+    expect(clean(`Python (Django) Developer\nq77@example.com${BODY}`)).toContain("Python (Django) Developer");
+    expect(clean(`full stack\nq77@example.com${BODY}`)).toContain("full stack");
+  });
+});
+
 describe("nameIn", () => {
   it.each([["Maria Lopez, RN", "Maria Lopez"], ["JOSÉ O'NEIL-PARK", "JOSÉ O'NEIL-PARK"], ["Anh T. Nguyen | Boston", "Anh T. Nguyen"], ['Ezekiel "Zeke" Tamayo', 'Ezekiel "Zeke" Tamayo'],
     ["Software Engineer", ""], ["Maria", ""], ["CURRICULUM VITAE", ""], ["I want to build things", ""]])("%s", (line, name) => {

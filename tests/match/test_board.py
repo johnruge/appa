@@ -228,7 +228,7 @@ def test_a_long_resume_of_common_words_needs_little_memory(monkeypatch):
     rng = np.random.default_rng(0)
     board = b.Board()
     board.put(rows({i: (f"C{i}", "Role", " ".join(rng.choice(vocab, 200))) for i in range(1, 400)}))
-    places = sum(len(block.terms) for block in board._blocks)
+    places = sum(len(block.row) for block in board._blocks)
     asked = b.ask(" ".join(vocab), "", None)
     tracemalloc.start()
     got = board.match(asked, np.arange(1, 400))

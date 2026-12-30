@@ -106,9 +106,8 @@ class Limiter:
         that is more (up to max_pause); returns how many seconds are left. `before` is what wait_turn returned: of
         several requests that were out together, only the first counts."""
         pauses = self.settings.challenge_pauses
-        length = max(
-            pauses[min(before, len(pauses) - 1)], min(timedelta(seconds=seconds or 0), self.settings.max_pause)
-        )
+        asked = timedelta(seconds=min(seconds or 0, self.settings.max_pause.total_seconds()))
+        length = max(pauses[min(before, len(pauses) - 1)], asked)
         counted = self._one(
             """
             UPDATE fetch_limits SET challenges = challenges + 1, paused_until = greatest(paused_until, now() + %(len)s)

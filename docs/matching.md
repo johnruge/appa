@@ -82,7 +82,7 @@ A job the model hasn't read yet goes by its words. Copies of a posting in other 
 No. A posting is read once, when its text arrives, and again only if the text changes. Its numbers are kept until the job
 closes. A new job doesn't touch the old ones, and a new résumé only needs the résumé read.
 
-Measured on a laptop: about 15 ms a posting for the model, 17 ms to read a résumé and 50 ms to score 50,000 jobs. The
+Measured on a laptop: about 15 ms a posting for the model, 17 ms to read a résumé and 20 ms to score 50,000 jobs. The
 server's core is 5 to 8 times slower, so a day's 2,000 new jobs should take it a few minutes, and a match under a second.
 
 ## Why the first match used to be slow

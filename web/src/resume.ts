@@ -22,9 +22,10 @@ const DATE = new RegExp([
 ].join("|"), "gi");
 
 const SITE = "(?:com|io|dev|me|net|org|app|ai|co|edu|tech|design|xyz|site|page|link)";
-const PHONE = "(?:\\+?\\b\\d{1,2}[\\s.-]{0,2})?(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]{0,3}\\d{3}[\\s.-]?\\d{4}\\b|\\b\\d{3}-\\d{4}\\b|\\+\\d[\\d\\s().-]{7,17}\\d";
+const GAP = "[\\s./\\-‐-―]"; // between the parts of a number: any dash will do
+const PHONE = `(?:\\+?\\b\\d{1,2}${GAP}{0,2})?(?:\\(\\d{3}\\)|\\b\\d{3})${GAP}{0,3}\\d{3}${GAP}?\\d{4}\\b|\\b\\d{3}[\\-‐-―]\\d{4}\\b|\\+\\d[\\d\\s().\\-‐-―]{7,17}\\d`;
 const PIECES = [ // what a contact detail looks like
-  "\\S+@\\S+", "https?://\\S+", "\\bwww\\.\\S+", PHONE,
+  "\\S+@\\S+", "https?://\\S+", "\\bwww\\.\\S+", PHONE, "\\b\\d{3}-\\d\\d-\\d{4}\\b", // the last is a Social Security number
   "\\S*\\b(?:linkedin|github|gitlab|bitbucket|behance|dribbble|kaggle|leetcode|twitter|instagram|facebook)\\.(?:com|io|net|org)\\S*",
   `\\b(?!(?:asp|vb|ado)\\.net|(?:socket|draw)\\.io|(?:monday|amazon|salesforce)\\.com)[\\w-]+(?:\\.[\\w-]+)*\\.${SITE}/\\S*`, // but not ASP.NET/C#
   "(?<![\\w.])@[a-z]\\w{2,}(?![\\w/])", // @mlopez
@@ -38,7 +39,7 @@ const DOMAIN = new RegExp(`(?<=^|[|·•,\\s])[\\w-]+\\.${SITE}(?=\\s*(?:$|[|·�
 
 const PRONOUNS = /\(?\b(?:she|he|they|ze)\s*\/\s*(?:her|hers|him|his|them|theirs|they|she|he|zir)\b(?:\s*\/\s*[a-z]+)?\)?/gi;
 const BORN = /\b(?:date of birth|dob|born on|birth ?date)\b.*/i;
-const STREET = /\b\d+\s+(?:[NSEW]\.?\s+)?(?:[A-Z0-9][\w.]*\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Pkwy|Terrace)\b\.?(?:,?\s*(?:Apt|Unit|Suite|#)\.?\s*\w+)?/g;
+const STREET = /\b\d+\s+(?:[NSEW]\.?\s+)?(?:[A-Z0-9][\w.]*\s+){1,4}(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Pkwy|Terr?|Terrace|Cir|Circle|Trl|Trail|Hwy|Sq|Square)\b\.?(?:,?\s*(?:Apt|Unit|Suite|#)\.?\s*\w+)?|\b\d+\s+(?:[A-Z0-9][\w.]*\s+){1,5}(?:Apt|Unit|#)\.?\s*\w+/g;
 
 const STATE = "(?:A[KLRZ]|C[AOT]|D[CE]|D\\.C\\.|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming)";
 const TOWN = "(?:(?:Mc|Mac|De|La|Le|Du)[A-Z])?[A-Z]?[a-z.'’]+"; // (a word like QuickBooks isn't a town)
@@ -74,6 +75,8 @@ const NAME_WORD = /^["“'(]?(?:(?:al|el|d|o)[-'’])?[\p{Lu}\p{Lo}][\p{L}\p{M}.
 const WORD_TOO = /^(?:cook|baker|carpenter|mason|porter|driver|painter|butcher|barber|farmer|ruby|swift|grant|page|art|bill|may|will)$/i;
 const TOPIC = /(?:ing|tion|ology|ics|istry|ment)$|^(?:data|web|cloud|software|machine|line|team|store|sales|customer|quality|product|project|computer|cook|baker|driver|porter)$/i;
 const TOP = 8; // lines that may hold the name and contact details
+
+const NICKNAME = /^(\p{Lu}[\p{L}'’-]+(?: \p{Lu}\.?)?) \((\p{Lu}[\p{L}.'’-]*)\) (\p{Lu}[\p{L}'’-]+)/u;
 
 /** The words of a line up to the first separator: "Maria Lopez | Boston" and "Maria Lopez (she/her)" give the name. */
 const firstPart = (line: string) => (line.split(/\s*[,|·•–—(\t]\s*|\s-\s/)[0] ?? "").trim().split(/\s+/).filter(Boolean);
@@ -156,6 +159,17 @@ function namesFrom(handles: string[], lines: string[]): string[] {
   return [...found];
 }
 
+/** A name that the first line doesn't give: "maria lopez" in small letters, or on the line below "Data Analyst". */
+function nameBelow(top: string[], said: string[]): string {
+  const small = top.find((l) => !HEADING.test(l) && !CONTACT.test(l)) ?? "";
+  const words = small.split(" ");
+  if (/^\p{Ll}[\p{L}'’-]+(?: \p{Ll}[\p{L}'’.-]*){1,2}$/u.test(small) && !ROLE.test(small) && !words.some((w) => TOPIC.test(w))) {
+    const again = new RegExp(`(?<!\\p{L})(?:${words.map(escaped).join("|")})(?!\\p{L})`, "u"); // "full stack" would come back
+    if (!said.some((l) => l !== small && !CONTACT.test(l) && again.test(l))) return small;
+  }
+  return top.slice(1, 3).map((l) => nameIn(l, true)).find((n) => n && !n.split(" ").some((w) => TOPIC.test(w))) ?? "";
+}
+
 const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A part of a name as it may be written elsewhere: LOPEZ, Lopez. */
@@ -167,13 +181,17 @@ What is left is what they can do, line by line. It goes by rules, so it can miss
 export function clean(text: string): string {
   const lines = text.replace(/\S{200,}/g, " ").slice(0, 60_000) // a picture in the text would take minutes
     .normalize("NFKC").replace(/\r\n?/g, "\n").split("\n")
-    .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t").replace(/^(?:full )?name\s*[:\t]\s*/i, "")); // a wide gap keeps an employer on the left from the town on the right
+    .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t").replace(/^(?:(?:full )?name\s*[:\t]|(?:resume|résumé|cv|curriculum vitae) (?:of|for)\b:?)\s*/i, "")); // a wide gap keeps an employer on the left from the town on the right
+  for (const [n, l] of lines.slice(0, 2 * TOP).entries()) { // Jonathan (Jon) Smith, but not Python (Django) Developer
+    lines[n] = l.replace(NICKNAME, (all, first, nick, last) => (ROLE.test(last) ? all : `${first} "${nick}" ${last}`));
+  }
   const said = lines.filter(Boolean);
   const top = said.slice(0, TOP);
   const sure = top.some((l) => CONTACT.test(l));
   const { own, others } = handlesIn(said);
   const names = namesFrom(own, said);
   if (!names.length) names.push(nameIn(top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "", sure));
+  if (!names[0] && sure) names[0] = nameBelow(top, said);
   names.push(...namesFrom(others, said));
   if (!names[0]) names.shift();
   const whole = names.length ? new RegExp(`(?<!\\p{L})(?:${names.map((n) => n.split(" ").map(escaped).join("\\s+")).join("|")})(?!\\p{L})`, "giu") : null;

@@ -7,7 +7,7 @@ whole tuple at once, so a match that is under way keeps the one it started with.
 from __future__ import annotations
 
 import math
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -76,26 +76,35 @@ class Fit:
 
 
 class _Block:
-    """Up to BLOCK jobs side by side: all their words in one long array, each job's from starts[i] to starts[i + 1]."""
+    """Up to BLOCK jobs side by side. Their words are kept by word, so that a few can be looked up without passing over
+    the rest: the jobs that have used[i] are row[first[i]] to row[first[i + 1]], and `counts` is how much it counts."""
 
     def __init__(self, rows: Sequence[Row]):
         """Lay the rows out."""
         self.ids = np.array([r.job_id for r in rows], dtype=np.int64)
         self.kin = np.array([r.kin for r in rows], dtype=np.int64)
-        self.starts = np.concatenate([[0], np.cumsum([len(r.counts) for r in rows])]).astype(np.int64)
-        self.terms = words.unpack(b"".join(r.terms for r in rows))
-        self.counts = np.frombuffer(b"".join(r.counts for r in rows), dtype=np.uint8)
-        used = (self.counts & words.MOST).astype(np.float32)
-        ended = np.concatenate([used, np.zeros(1, used.dtype)])  # a job without words may start at the very end
-        self.length = np.add.reduceat(ended, self.starts[:-1]) * (np.diff(self.starts) > 0)
+        terms = words.unpack(b"".join(r.terms for r in rows))
+        # each word with its place in one number: that sorts several times faster than argsort
+        both = np.sort(terms.astype(np.uint64) << np.uint64(32) | np.arange(len(terms), dtype=np.uint64))
+        terms, order = (both >> np.uint64(32)).astype(np.uint32), (both & np.uint64(0xFFFFFFFF)).astype(np.int64)
+        self.row = np.repeat(np.arange(len(rows), dtype=np.uint16), [len(r.counts) for r in rows])[order]
+        self.counts = np.frombuffer(b"".join(r.counts for r in rows), dtype=np.uint8)[order]
+        begins = np.ones(len(terms) + 1, dtype=bool)
+        begins[1:-1] = terms[1:] != terms[:-1]
+        self.first = np.flatnonzero(begins)
+        self.used = terms[self.first[:-1]]
+        self.in_jobs = np.diff(self.first).astype(np.int32)  # how many live jobs have each word
+        self.length = np.bincount(self.row, self.counts & words.MOST, minlength=len(rows)).astype(np.float32)
         self.vec, self.norm = _laid(r.vec for r in rows)
         self.title_vec, self.title_norm = _laid(r.title_vec for r in rows)
         at = np.flatnonzero(self.counts & words.IN_TITLE)
-        self.title_terms = self.terms[at]  # the words of the titles...
-        self.title_row = (np.searchsorted(self.starts, at, side="right") - 1).astype(np.int32)  # ...and whose they are
+        self.title_terms = self.used[self._word(at)]  # the words of the titles...
+        self.title_row = self.row[at].astype(np.int32)  # ...and whose they are
         self.live = np.ones(len(rows), dtype=bool)
-        self.used, n = np.unique(self.terms, return_counts=True)  # each word...
-        self.in_jobs = n.astype(np.int32)  # ...and how many live jobs have it
+
+    def _word(self, at: np.ndarray) -> np.ndarray:
+        """Which word (of `used`) these places of `row` belong to."""
+        return np.searchsorted(self.first, at, side="right") - 1
 
     def without(self, ids: np.ndarray) -> _Block:
         """The same block with these jobs switched off."""
@@ -103,25 +112,42 @@ class _Block:
         out.__dict__.update(self.__dict__)
         off = self.live & np.isin(self.ids, ids)
         out.live = self.live & ~off
-        gone, n = np.unique(self.terms[np.repeat(off, np.diff(self.starts))], return_counts=True)
-        out.in_jobs = self.in_jobs.copy()
-        out.in_jobs[np.searchsorted(self.used, gone)] -= n
+        gone = self._word(np.flatnonzero(off[self.row]))
+        out.in_jobs = self.in_jobs - np.bincount(gone, minlength=len(self.used)).astype(np.int32)
         return out
 
     def jobs_with(self, keys: np.ndarray) -> np.ndarray:
         """How many live jobs have each of these words."""
+        at, has = self._find(keys)
+        return np.where(has, self.in_jobs[at], 0) if len(self.used) else np.zeros(len(keys), dtype=np.int64)
+
+    def places(self, keys: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Every use of these words in the live jobs: which job, which word, and how much it counts there."""
+        at, has = self._find(keys)
+        word = np.flatnonzero(has)
+        begin, end = self.first[at[word]], self.first[at[word] + 1]
+        all_of = [np.arange(b, e) for b, e in zip(begin, end, strict=True)]
+        where = np.concatenate([np.zeros(0, dtype=np.int64), *all_of])
+        row = self.row[where].astype(np.int64)
+        on = self.live[row]
+        return row[on], np.repeat(word, end - begin)[on], self.counts[where[on]]
+
+    def _find(self, keys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Where each of these words is in `used`, and whether it is there."""
         if not len(self.used):
-            return np.zeros(len(keys), dtype=np.int64)
+            return np.zeros(len(keys), dtype=np.int64), np.zeros(len(keys), dtype=bool)
         at = np.minimum(np.searchsorted(self.used, keys), len(self.used) - 1)
-        return np.where(self.used[at] == keys, self.in_jobs[at], 0)
+        return at, self.used[at] == keys
 
     def rows(self) -> list[Row]:
         """The live rows again, for packing blocks together."""
-        at = self.starts
+        order = np.argsort(self.row, kind="stable")  # by job, and each job's words ascending as before
+        terms, counts = np.repeat(self.used, np.diff(self.first))[order], self.counts[order]
+        at = np.concatenate([[0], np.cumsum(np.bincount(self.row, minlength=len(self.ids)))])
         return [
             Row(
-                int(self.ids[i]), int(self.kin[i]), self.terms[at[i] : at[i + 1]].tobytes(),
-                self.counts[at[i] : at[i + 1]].tobytes(), self.vec[i].tobytes() if self.norm[i] else None,
+                int(self.ids[i]), int(self.kin[i]), terms[at[i] : at[i + 1]].astype("<u4").tobytes(),
+                counts[at[i] : at[i + 1]].tobytes(), self.vec[i].tobytes() if self.norm[i] else None,
                 self.title_vec[i].tobytes() if self.title_norm[i] else None,
             )
             for i in np.flatnonzero(self.live)
@@ -221,7 +247,10 @@ class Board:
             parts.setdefault("wanted", parts["words"])  # without the model, the wish's words in the posting's text
         else:
             first = _sum(parts, FIRST)
-            like, _ = _best(first, kin, ids, np.flatnonzero(live & (first > 0)), LIKE)
+            among = np.flatnonzero(live & (first > 0))
+            if len(among) > 100 * LIKE:  # sorting all of them takes long, and a title seldom has so many copies
+                among = among[np.argpartition(-first[among], 100 * LIKE)[: 100 * LIKE]]
+            like, _ = _best(first, kin, ids, among, LIKE)
             parts["alike"] = _alike(blocks, like, first[like])
         score = _sum(parts, WANT if not asked.words else BOTH if asked.wants else RESUME)
         fits = np.flatnonzero(chosen & (score > 0))
@@ -289,10 +318,11 @@ class _Hits:
         kept = [i for i, name in enumerate(names) if weight[i] > 0 or (name in want and in_jobs[i])]
         self.names = [names[i] for i in kept]
         self.rare, self.weight = rare[kept], weight[kept]
-        found = list(_found(blocks, self.names))
-        none = np.zeros(0, dtype=np.int64)
-        self.job, self.word = (np.concatenate([none, *(f[n] for f in found)]) for n in (0, 1))
-        count = np.concatenate([none.astype(np.uint8), *(f[2] for f in found)])
+        found = [b.places(keys[kept]) for b in blocks]
+        offset = np.cumsum([0, *(len(b.ids) for b in blocks)])
+        self.job = np.concatenate([row + at for (row, _, _), at in zip(found, offset, strict=False)])
+        self.word = np.concatenate([word for _, word, _ in found])
+        count = np.concatenate([n for _, _, n in found])
         self.title = (count & words.IN_TITLE) > 0
         used = (count & words.MOST).astype(np.float64)
         usual = self.length[live].sum() / max(self.jobs, 1)
@@ -323,27 +353,6 @@ class _Hits:
     def _titles(self, worth: np.ndarray) -> np.ndarray:
         """For each job, what the words in its title are worth together."""
         return np.bincount(self.job[self.title], worth[self.word[self.title]], minlength=len(self.length))
-
-
-def _found(blocks: Iterable[_Block], names: list[str]) -> Iterator[tuple[np.ndarray, np.ndarray, np.ndarray]]:
-    """Every use of `names` (stems) in the live jobs, a block at a time: which job (counted over all blocks), which
-    name, and its count."""
-    keys = words.hashed(names)
-    order = np.argsort(keys)
-    sorted_keys = keys[order]
-    likely = np.zeros(1 << 16, dtype=bool)  # by the hash's low half: passes over nearly every other word at once
-    likely[keys & 0xFFFF] = True
-    offset = 0
-    for b in blocks:
-        if len(keys):
-            at = np.flatnonzero(likely[b.terms & 0xFFFF])
-            found = np.minimum(np.searchsorted(sorted_keys, b.terms[at]), len(keys) - 1)
-            same = sorted_keys[found] == b.terms[at]
-            at, found = at[same], found[same]
-            row = np.searchsorted(b.starts, at, side="right") - 1
-            on = b.live[row]
-            yield row[on] + offset, order[found[on]], b.counts[at[on]]
-        offset += len(b.ids)
 
 
 def _weights(uses: Sequence[int], rare: np.ndarray) -> np.ndarray:

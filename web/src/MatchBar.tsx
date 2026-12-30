@@ -17,24 +17,46 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
   const file = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const reading = said !== null && !said.bad;
+  const turn = useRef(0); // which reading of a file counts: a newer one, Remove or leaving the page ends the others
+  const latest = useRef({ want, keep }); // as they are once a file is read, which may be after more typing
+  latest.current = { want, keep };
   useEffect(() => setWant(mine?.want ?? ""), [mine]); // also when it was changed in another tab
+  useEffect(() => () => void turn.current++, []);
+
+  /** The button that was pressed may be gone: go on from the one in its place, unless the person is elsewhere by now. */
+  function refocus() {
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) button.current?.focus();
+    });
+  }
 
   /** Read the chosen file here, take out who the person is, and match. */
   async function choose(e: ChangeEvent<HTMLInputElement>) {
     const chosen = e.target.files?.[0];
     e.target.value = ""; // so that the same file can be chosen again
     if (!chosen) return;
+    const mine = ++turn.current;
     setSaid({ text: "Reading your résumé…" });
     try {
-      const resume = clean(await readFile(chosen)).slice(0, MAX_RESUME);
+      const text = await readFile(chosen);
+      if (mine !== turn.current) return;
+      const resume = clean(text).slice(0, MAX_RESUME);
       if (!resume) throw new FileProblem("There is nothing to match in that file. Try another one.");
-      keep({ want, resume });
+      latest.current.keep({ want: latest.current.want, resume });
       setSaid(null);
-      requestAnimationFrame(() => button.current?.focus()); // the button that was pressed may be gone
+      refocus();
     } catch (problem) {
+      if (mine !== turn.current) return;
       setSaid({ text: problem instanceof FileProblem ? problem.message : "That file couldn't be read.", bad: true });
     }
+  }
+
+  /** Forget the résumé, also one that is still being read. */
+  function remove() {
+    turn.current++;
+    setSaid(null);
+    keep(null);
+    refocus();
   }
 
   /** Match again with what the person added. */
@@ -43,7 +65,7 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
     if (mine) keep({ ...mine, want });
   }
 
-  const pick = { type: "button" as const, disabled: reading, onClick: () => file.current?.click(), onPointerEnter: warmUp, onFocus: warmUp };
+  const pick = { type: "button" as const, onClick: () => file.current?.click(), onPointerEnter: warmUp, onFocus: warmUp };
   return (
     <div className="match">
       <input ref={file} type="file" hidden accept=".pdf,.docx,.txt,.md,application/pdf,text/plain" aria-label="Résumé file" onChange={choose} />
@@ -61,7 +83,7 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
             </form>
             <span className="file small">
               <button className="quiet" {...pick}>{mine.resume ? "Change résumé" : "Add your résumé"}</button>
-              <button type="button" className="quiet" onClick={() => { setSaid(null); keep(null); }}>Remove</button>
+              <button type="button" className="quiet" onClick={remove}>Remove</button>
             </span>
           </>
         : <button ref={button} className="pill" data-on {...pick}>Match my résumé</button>}
@@ -70,4 +92,4 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
   );
 }
 
-const ABOUT = "PDF or Word. The file stays on your device: we take out your name and contact details, and use only your skills and experience to find your jobs.";
+const ABOUT = "PDF or Word, read on your device. We take out what looks like your name and contact details, and send only the rest to find your jobs. It isn't stored on our server; this browser remembers it until you remove it.";
