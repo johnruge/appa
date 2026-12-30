@@ -87,8 +87,8 @@ def test_a_changed_posting_is_written_and_read_again(poller, pg, board, clock):
 
 
 def test_hidden_and_closed_jobs_get_no_row_and_no_model_means_no_numbers(poller, pg, board):
-    _load(poller, pg, board, [gh(1, title="Analyst I", location="Boston, MA"), gh(2, title="Nurse I", location="Austin, TX"),
-                              gh(3, title="Cook I", location="Austin, TX")])  # fmt: skip
+    _load(poller, pg, board, [gh(n, title=title, description=f"{ABOUT} {title}")
+                              for n, title in enumerate(("Analyst I", "Nurse I", "Cook I"), 1)])  # fmt: skip
     with pg.connect() as c:
         c.execute("UPDATE jobs SET public = false WHERE title = 'Nurse I'")
         c.execute("UPDATE jobs SET closed_at = now() WHERE title = 'Cook I'")
@@ -138,6 +138,30 @@ def test_a_closed_job_loses_its_row_and_gets_one_again_when_it_opens(poller, pg,
     poller.match_jobs(model)
     rows = _rows(pg)
     assert len(rows) == 2 and all(r["vec"] for r in rows.values())
+
+
+def test_a_job_deleted_or_being_saved_meanwhile_costs_only_its_own_row(poller, pg, board, clock, monkeypatch):
+    _load(poller, pg, board, [
+        gh(n, title=title, description=f"{ABOUT} {title}") for n, title in enumerate(("Cashier", "Welder", "Cook"), 1)
+    ])  # fmt: skip
+    job_row = matching.board.job_row
+    with pg.connect() as saving, monkeypatch.context() as meanwhile:
+
+        def slow_row(job_id, company, title, *rest):
+            """Make the row while other threads delete one job and save another."""
+            if title == "Cashier":
+                with pg.connect() as c:
+                    c.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+            elif title == "Welder":
+                saving.execute("SELECT 1 FROM jobs WHERE id = %s FOR UPDATE", (job_id,))
+            return job_row(job_id, company, title, *rest)
+
+        meanwhile.setattr(matching.board, "job_row", slow_row)
+        poller.match_jobs(None)
+        assert [title for title, _ in _rows(pg)] == ["Cook"]
+    clock.advance(minutes=2)
+    poller.match_jobs(None)
+    assert {title for title, _ in _rows(pg)} == {"Cook", "Welder"}
 
 
 def test_the_website_cannot_change_rows(pg):

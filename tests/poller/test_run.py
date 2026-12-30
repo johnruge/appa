@@ -188,18 +188,16 @@ def test_the_describe_queue_gives_up_after_a_few_tries(poller, pg, board, clock)
     assert describe.due(poller.pool, poller.settings, clock.now) == []
 
 
-def test_describe_puts_public_jobs_first(poller, pg, board, lst):
-    from appa.poller import describe
-
-    private = add_list(pg, "fakelist", "forbidden")
-    lst.rows = [gh(50)]
-    read(poller, private)
-    sid = add_board(pg)
+def test_a_board_gets_its_own_tries_at_a_job_its_lists_could_not_read(poller, pg, board, lst):
+    lst.rows = [gh(1)]
+    read(poller, add_list(pg, public_use="discovery_only"))
+    assert poller.describe_queue() == 0
+    assert _due_urls(poller) == []  # a list like this has no way to get the text, so appa gave up at once
     board.jobs["acme"] = [gh(1)]
-    read(poller, sid)
-    order = [j["id"] for j in describe.due(poller.pool, poller.settings, poller.clock())]
-    keys = {j["id"]: k for k, j in jobs(pg).items()}
-    assert [keys[i] for i in order] == ["greenhouse:1", "greenhouse:50"]
+    board.texts[gh(1).url] = "Help the team with its reports."
+    read(poller, add_board(pg))
+    assert poller.describe_queue() == 1
+    assert jobs(pg)["greenhouse:1"]["public"]
 
 
 def _posting(host: str, n: int, title: str = "Analyst", text: str = "") -> Listing:

@@ -25,12 +25,11 @@ test("the page gives the main points as plain text, and Apply goes to the employ
   expect(page({ more_points: 1 })).toContain("1 more point in the full posting on x.example");
 });
 
-test("a job with no points keeps its facts and Apply, and one not read yet says so", () => {
+test("a job with no points keeps its facts and Apply", () => {
   const html = page({ duties: [], asks: [] });
   expect(html).not.toContain("<h2>");
   expect(html).toContain("0–1 yrs");
   expect(html.match(/apply-button/g)).toHaveLength(1); // one is enough on a page this short
-  expect(page({ duties: undefined, asks: undefined, posting_read: false })).toContain("hasn&#x27;t read this posting yet");
 });
 
 test("a closed job or one with an unsafe link has no Apply", () => {

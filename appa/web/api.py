@@ -176,7 +176,7 @@ def job(request: Request, id: str):
     out["closed"] = row["closed_at"] is not None
     checked = max(t for t in (row["last_seen_at"], row["last_checked_at"]) if t is not None)
     out["last_checked_at"] = _plain(checked)
-    out["posting_read"] = row["has_text"]  # false: the tags come from the title and the source's labels only
+    out["posting_read"] = row["has_text"]  # false for a job that closed unread: its tags are from its title and labels
     out["duties"] = points["duties"] if points else []  # the posting's own words, cut short; see appa.tags.points
     out["asks"] = points["asks"] if points else []
     out["more_points"] = points["more"] if points else 0  # how many others the posting has

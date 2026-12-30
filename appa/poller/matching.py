@@ -13,7 +13,7 @@ from psycopg_pool import ConnectionPool
 from appa.match import board, words
 from appa.match.model import Model, reads
 
-# What a row is made from. A job whose text hasn't been fetched yet is matched by its title.
+# What a row is made from.
 _SOURCE = "md5(concat_ws(E'\\n', j.company, j.title, t.hash, p.version, p.hash))"
 _DUE = f"""
     SELECT j.id, j.company, j.title, left(t.text, {words.MAX_BODY}) AS text, p.duties, p.asks, d.source
@@ -22,11 +22,14 @@ _DUE = f"""
       FROM jobs j LEFT JOIN job_text t ON t.job_id = j.id LEFT JOIN job_points p ON p.job_id = j.id
         LEFT JOIN job_match m ON m.job_id = j.id
       WHERE j.public AND j.closed_at IS NULL
-        AND (t.job_id IS NULL OR p.job_id IS NOT NULL)  -- its points come first (pointing.py), so it's read once
+        AND p.job_id IS NOT NULL  -- its points come first (pointing.py), so it's read once
         AND (m.job_id IS NULL OR m.version < %s OR m.source <> {_SOURCE})
       ORDER BY j.first_seen_at DESC LIMIT %s) d
     JOIN jobs j ON j.id = d.id LEFT JOIN job_text t ON t.job_id = j.id LEFT JOIN job_points p ON p.job_id = j.id
 """
+# The jobs that are still there, kept from being deleted until their rows are in. One that a read is saving or deleting
+# right now is left for the next pass: waiting for it here could end in a deadlock.
+_STILL_THERE = "SELECT id FROM jobs WHERE id = ANY(%s) FOR KEY SHARE SKIP LOCKED"
 # A job whose title, points and text give the model the same words as before keeps its numbers.
 _SAVE = """
     INSERT INTO job_match (job_id, kin, terms, counts, reads, source, version, changed_at)
@@ -55,7 +58,8 @@ def _points(row: dict) -> list[str]:
 
 
 def fill(conn: Connection, limit: int) -> int:
-    """Write the rows of up to `limit` open public jobs that have none, or whose posting changed; returns how many."""
+    """Write the rows of up to `limit` open public jobs that have none, or whose posting changed; returns how many it
+    looked at. Another thread may delete some of them meanwhile: those get no row."""
     due = conn.execute(_DUE, (words.VERSION, limit)).fetchall()
     rows, told = [], []
     for r in due:
@@ -65,7 +69,8 @@ def fill(conn: Connection, limit: int) -> int:
         told.append(digest)
     if rows:
         with conn.cursor() as cur:
-            cur.executemany(_SAVE, rows)
+            there = {r["id"] for r in cur.execute(_STILL_THERE, ([r["id"] for r in due],))}
+            cur.executemany(_SAVE, [row for row in rows if row[0] in there])
             cur.execute(_COPY, (told,))
     return len(rows)
 

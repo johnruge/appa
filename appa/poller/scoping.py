@@ -3,8 +3,8 @@
 A listing outside that is never saved: `passed_over` remembers its key and what the listing looked like, so the
 next read skips it without tagging it or opening its page. A saved job whose text or page later shows it is out
 is deleted and remembered the same way. When a job's country isn't clear and its board gives the country on the
-posting's own page, that page is asked first: the job is shown meanwhile if it looks like the U.S. ('ask'), and
-hidden if it doesn't ('hold').
+posting's own page, that page is asked first, and the job stays hidden until it answers or appa gives up on it: 'ask'
+if the job looks like the U.S. so far, 'hold' if it doesn't.
 """
 
 from __future__ import annotations

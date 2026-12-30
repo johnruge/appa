@@ -34,7 +34,8 @@ never saved, and a saved one that turns out not to fit is deleted. `appa/tags/sc
   it is abroad. Any other job must show that it is in the U.S.
 - **The posting's own page**: many boards list "2 Locations" or "Main Hospital" and give the country only on the
   posting's page. `BoardFeed.detail()` reads it. Until it answers, `jobs.country_check` is `ask` (looks like the
-  U.S.: shown) or `hold` (unclear: hidden); then `ok`, or the job is deleted.
+  U.S.) or `hold` (doesn't), and the job is hidden either way; then it is `ok`, or the job is deleted. A page that
+  hasn't answered after 4 tries is left alone, and the other signs decide.
 - **What was left out** is remembered in `passed_over` (its key, a fingerprint of the listing, why), so the next read
   doesn't tag it or open its page again. It is judged again when its listing or `scope.VERSION` changes, and
   forgotten once no read has listed it for 30 days.
@@ -129,6 +130,10 @@ A job is public only if a source that saw it has `public_use` `allowed` or `attr
 is the employer's own page (an ATS or career host, never an aggregator such as LinkedIn, Indeed,
 Jobright, Simplify). The page shows facts, short quotes and the link. Descriptions stay private.
 
+And only once appa has read it: its own text is saved (`has_text`) and its country is settled (`country_check` is
+`ok`). A job that lacks only this is `waiting`: hidden, first in the describe queue, and public in the same transaction
+that settles both. If its text can't be fetched in 4 tries, it stays hidden until a read of its board brings the text.
+
 The short quotes on a job's page are its main points: up to 10 duties and 10 requirements, each at most 60 words
 and together at most a third of the posting. The page says how many others the posting has. `appa.tags.points` picks them by rule from the posting's own sections, the
 poller saves them in `job_points`, and `appa_web` reads only those. A posting with no clear sections has none.
@@ -166,7 +171,8 @@ how well: [matching.md](matching.md).
     (at most 50), and `cursor` (the last page's `next_cursor`) or `page` (1 to 200, what the site's numbered pages use;
     new jobs shift them, so a program should follow the cursor). Returns `{jobs, next_cursor, reading, total_estimate}`.
   - `/api/jobs/{id}`: one job with its main points (`duties` and `asks`, both possibly empty, and `more_points`, how many others the posting has), its evidence, both dates, sources and when it was last checked, and
-    `posting_read`: false while appa has only the title (the page then says "Not read yet", not "Not stated").
+    `posting_read`: false for an older job that closed before appa read more than its title (the page then says "Not read
+    yet", not "Not stated").
   - `POST /api/match` with `{resume, want}` (12,000 and 200 characters at most, either may be empty) and the same filters
     in the address: at most 300 jobs, best first. Each also has `why` (the person's words that the posting has) and
     `copies` (the same posting in other places).
