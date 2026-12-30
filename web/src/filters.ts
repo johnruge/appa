@@ -20,6 +20,8 @@ export const FAMILIES = [
 export const WINDOWS = ["1d", "3d", "7d", "30d", "90d", "week", "month", "all"];
 export const DEFAULT_WINDOW = "90d";
 export const MAX_QUERY = 200; // the server cuts longer queries here
+export const PAGE_SIZE = 50; // jobs on a page: what the server sends when no limit is asked for
+export const MAX_PAGE = 200; // the server numbers pages up to here
 const MAX_SALARY = 10_000_000;
 const MAX_DEADLINE_DAYS = 366;
 
@@ -40,6 +42,7 @@ export type Filters = {
   place: string[]; // "US-NY/New York", "US-CA", "GB": jobs in any of them (see places.ts)
   country: string; // older addresses: a country, or (region) a U.S. state; kept if an address has them
   region: string;
+  page: number; // from 1; any change of filter goes back to 1
 };
 
 export const DEFAULTS: Filters = {
@@ -59,6 +62,7 @@ export const DEFAULTS: Filters = {
   place: [],
   country: "",
   region: "",
+  page: 1,
 };
 
 /** The allowed values in a comma list, in the allowed order, without repeats. */
@@ -150,6 +154,7 @@ export function readFilters(search: string): Filters {
     place: placeList(p.get("place")),
     country: code(p.get("country")),
     region: code(p.get("region")),
+    page: wholeNumber(p.get("page"), 1, MAX_PAGE) ?? 1,
   };
 }
 
@@ -182,6 +187,7 @@ function common(f: Filters): [string, string][] {
   add("place", f.place.join(","));
   add("country", f.country);
   add("region", f.region);
+  add("page", f.page > 1 ? String(f.page) : "");
   return out;
 }
 
@@ -195,12 +201,11 @@ export function addressQuery(f: Filters): string {
   return text ? `?${text}` : "";
 }
 
-/** The parameters for /api/jobs and /api/facets (no level parameter means every level). */
-export function apiParams(f: Filters, cursor?: string | null): URLSearchParams {
+/** The parameters for /api/jobs, and without page for /api/facets (no level parameter means every level). */
+export function apiParams(f: Filters): URLSearchParams {
   const p = new URLSearchParams();
   for (const [name, value] of common(f)) p.set(name, name === "q" ? value.slice(0, MAX_QUERY) : value);
   if (f.levels.length > 0) p.set("level", orderLevels(f.levels).join(","));
-  if (cursor) p.set("cursor", cursor);
   return p;
 }
 
@@ -216,5 +221,5 @@ export function toggle<T>(list: T[], value: T): T[] {
 
 /** True if a filter other than the title search differs from the default (so "Reset" is worth showing). */
 export function changed(f: Filters): boolean {
-  return addressQuery({ ...f, q: "" }) !== "";
+  return addressQuery({ ...f, q: "", page: 1 }) !== "";
 }

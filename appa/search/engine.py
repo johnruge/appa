@@ -241,17 +241,20 @@ def _job(row: dict) -> dict:
     return job
 
 
-def _select(conn, where: _Where, reading: Reading, fuzzy: bool, order: str, limit: int) -> list[dict]:
-    """Rows matching where, in the given (constant) order, labelled when they are only close matches."""
+def _select(conn, where: _Where, reading: Reading, fuzzy: bool, order: str, limit: int, skip: int = 0) -> list[dict]:
+    """Rows matching where, in the given (constant) order and after the first `skip`, labelled when they are only
+    close matches."""
     text, exact_params = _exact(reading) if fuzzy else ("", [])
     label = sql.SQL(f"NOT ({text})" if fuzzy else "false")
-    q = sql.SQL("SELECT {cols}, {label} AS close_match FROM jobs WHERE {where} ORDER BY {order} LIMIT %s").format(
+    q = sql.SQL(
+        "SELECT {cols}, {label} AS close_match FROM jobs WHERE {where} ORDER BY {order} LIMIT %s OFFSET %s"
+    ).format(
         cols=sql.SQL(", ").join(sql.Identifier(c) for c in COLUMNS),
         label=label,
         where=where.as_sql(),
         order=sql.SQL(order),
     )
-    params = exact_params + where.params + [limit]
+    params = exact_params + where.params + [limit, skip]
     return conn.execute(q, params).fetchall()
 
 
@@ -261,18 +264,22 @@ def find(conn, query: Query) -> Page:
         reading, fuzzy = _plan(conn, query)
         after_when, after_id = decode_cursor(query.cursor) if query.cursor else (None, None)
         want = query.limit + 1  # one extra row says whether there is a next page
+        skip = (query.page - 1) * query.limit  # 0 with a cursor
         rows: list[dict] = []
         if after_id is None or after_when is not None:
             w = _conditions(query, reading, fuzzy).add("dropped_at IS NOT NULL")
             if after_when is not None:
                 w.add("(dropped_at, id) < (%s, %s)", after_when, after_id)
-            rows = _select(conn, w, reading, fuzzy, "dropped_at DESC, id DESC", want)
+            rows = _select(conn, w, reading, fuzzy, "dropped_at DESC, id DESC", want, skip)
         # Jobs with no drop time (found by a source's first read) come after all dated ones, outside windows.
         if len(rows) < want and not query.window:
+            if skip:  # this page starts after the dated jobs, or they fill its beginning
+                dated = _conditions(query, reading, fuzzy).add("dropped_at IS NOT NULL")
+                skip = 0 if rows else skip - _count(conn, dated, skip)
             w = _conditions(query, reading, fuzzy).add("dropped_at IS NULL")
             if after_when is None and after_id is not None:
                 w.add("id < %s", after_id)
-            rows += _select(conn, w, reading, fuzzy, "id DESC", want - len(rows))
+            rows += _select(conn, w, reading, fuzzy, "id DESC", want - len(rows), skip)
         total = _count(conn, _conditions(query, reading, fuzzy), COUNT_CAP)
     more = len(rows) > query.limit
     rows = rows[: query.limit]

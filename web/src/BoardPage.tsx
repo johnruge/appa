@@ -1,11 +1,12 @@
-// The board: a title search, how it was read, the filters, and the jobs, newest first.
+// The board: a title search, how it was read, the filters, and a page of jobs, newest first.
 import { type FormEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jobAddress, rememberBoard } from "./address.ts";
 import type { Job, Reading } from "./api.ts";
 import { FilterPanel } from "./FilterPanel.tsx";
-import { addressQuery, type Filters, MAX_QUERY, readFilters } from "./filters.ts";
+import { addressQuery, type Filters, MAX_PAGE, MAX_QUERY, readFilters } from "./filters.ts";
 import { jobsCount, LEVEL_NAMES, rowFacts, safeLink } from "./format.ts";
 import { go, Link, OutLink } from "./navigation.tsx";
+import { Pager, pageCount } from "./Pager.tsx";
 import { Badges, Chip, Freshness, useTitle } from "./parts.tsx";
 import { readingLine } from "./reading.ts";
 import { type Board, keepScroll, useBoard, useFacets, usePlaces } from "./useBoard.ts";
@@ -22,13 +23,14 @@ export function BoardPage({ search }: { search: string }) {
   const filters = useMemo(() => readFilters(search), [search]);
   const [text, setText] = useState(filters.q);
   const [searchedFor, setSearchedFor] = useState(filters.q);
-  const [board, more, again] = useBoard(filters);
+  const [board, again] = useBoard(filters);
   const facets = useFacets(filters);
   const places = usePlaces();
   const now = useNow();
-  const sentinel = useRef<HTMLDivElement>(null);
-  const latest = useRef({ filters, more });
-  latest.current = { filters, more };
+  const list = useRef<HTMLDivElement>(null);
+  const turned = useRef(false); // a page link was used, and the list hasn't been shown from its top yet
+  const latest = useRef(filters);
+  latest.current = filters;
   useTitle(filters.q.trim());
 
   // Back, Forward and links change the search, and the box must follow.
@@ -39,9 +41,9 @@ export function BoardPage({ search }: { search: string }) {
 
   // The search runs once the person stops typing. Typing replaces the address instead of adding to history.
   useEffect(() => {
-    if (text === latest.current.filters.q) return;
+    if (text === latest.current.q) return;
     const timer = setTimeout(() => {
-      go(boardAddress({ ...latest.current.filters, q: text, levelWords: true }), { replace: true, keepScroll: true });
+      go(boardAddress({ ...latest.current, q: text, levelWords: true, page: 1 }), { replace: true, keepScroll: true });
     }, TYPING_PAUSE);
     return () => clearTimeout(timer);
   }, [text]);
@@ -51,26 +53,24 @@ export function BoardPage({ search }: { search: string }) {
     if (board.scrollY > 0 && board.jobs.length > 0) window.scrollTo(0, board.scrollY);
   }, []); // only when the page is first drawn
 
-  // The next page loads when the end of the list comes near.
-  useEffect(() => {
-    const end = sentinel.current;
-    if (!end || !board.cursor || board.problem || typeof IntersectionObserver === "undefined") return;
-    const watch = new IntersectionObserver((seen) => {
-      if (seen.some((e) => e.isIntersecting)) latest.current.more();
-    }, { rootMargin: "800px 0px" });
-    watch.observe(end);
-    return () => watch.disconnect();
-  }, [board.cursor, board.problem]);
+  // Turning a page starts at the top of the list, for the eyes and for a screen reader.
+  useLayoutEffect(() => {
+    if (!turned.current) return;
+    list.current?.scrollIntoView();
+    if (board.loading) return;
+    turned.current = false;
+    list.current?.focus({ preventScroll: true });
+  }, [filters.page, board.loading]);
 
-  /** Show the board with other filters (a new history step, so Back undoes it). */
+  /** Show the board with other filters, from page 1 (a new history step, so Back undoes it). */
   function set(next: Filters) {
-    go(boardAddress({ ...next, q: text }), { keepScroll: true });
+    go(boardAddress({ ...next, q: text, page: 1 }), { keepScroll: true });
   }
 
   /** Run the search now, without waiting for the pause. */
   function submit(e: FormEvent) {
     e.preventDefault();
-    go(boardAddress({ ...filters, q: text, levelWords: text === filters.q ? filters.levelWords : true }), {
+    go(boardAddress({ ...filters, q: text, levelWords: text === filters.q ? filters.levelWords : true, page: 1 }), {
       replace: true,
       keepScroll: true,
     });
@@ -109,51 +109,53 @@ export function BoardPage({ search }: { search: string }) {
 
       <FilterPanel filters={filters} facets={facets} places={places} set={set} />
 
-      <Results board={board} now={now} remember={remember} more={more} again={again} />
-      <div ref={sentinel} />
+      <div ref={list} className="list" tabIndex={-1}>
+        <Results board={board} now={now} remember={remember} again={again} page={filters.page}
+          address={(page) => boardAddress({ ...filters, page })} onTurn={() => { turned.current = true; }} />
+      </div>
     </>
   );
 }
 
-type ResultsProps = { board: Board; now: Date; remember: () => void; more: () => void; again: () => void };
+type ResultsProps = {
+  board: Board;
+  now: Date;
+  remember: () => void;
+  again: () => void;
+  page: number;
+  address: (page: number) => string; // the address of another page of this view
+  onTurn: () => void; // a page link was used
+};
 
-/** The list: a status line, the jobs, and at its end "Show more", a paging problem, or "End of the list". */
-export function Results({ board, now, remember, more, again }: ResultsProps) {
-  const first = board.loading && board.jobs.length === 0;
-  // A next page that fails is told at the end of the list, where the person is when it happens.
-  const firstProblem = board.jobs.length === 0 ? board.problem : "";
+/** One page of the list: a status line, the jobs, and links to the other pages. */
+export function Results({ board, now, remember, again, page, address, onTurn }: ResultsProps) {
+  const last = pageCount(board.total ?? 0);
+  const past = !board.loading && !board.problem && board.jobs.length === 0 && page > 1; // an old or made-up address
   return (
     <section className="results" aria-label="Jobs" aria-busy={board.loading}>
-      <p role="status" className={firstProblem ? "problem" : first ? "working" : "small"}>
-        {firstProblem || (first ? "Loading jobs…" : statusLine(board.total, board.jobs.length))}
+      <p role="status" className={board.problem ? "problem" : board.loading ? "working" : "small"}>
+        {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last))}
       </p>
-      {firstProblem && <p><button type="button" onClick={again}>Try again</button></p>}
+      {board.problem && <p><button type="button" onClick={again}>Try again</button></p>}
+      {past && <p><Link href={address(1)} keepScroll onClick={onTurn}>Go to page 1</Link></p>}
       {board.jobs.length > 0 && (
-        <ol>
+        <ol className="jobs">
           {board.jobs.map((job) => <li key={job.id}><JobRow job={job} now={now} remember={remember} /></li>)}
         </ol>
       )}
-      {board.problem && board.jobs.length > 0 && (
-        <p className="more" role="alert">
-          <span className="problem">{board.problem}</span>{" "}
-          <button type="button" onClick={more}>Try again</button>
-        </p>
+      {board.jobs.length > 0 && <Pager page={page} last={last} address={address} onTurn={onTurn} />}
+      {board.jobs.length > 0 && page === MAX_PAGE && (
+        <p className="small">Pages stop at {MAX_PAGE}. Add a filter or a search to see older jobs.</p>
       )}
-      {board.cursor && !board.problem && (
-        <p className="more">
-          <button type="button" onClick={more} disabled={board.loading}>{board.loading ? "Loading…" : "Show more"}</button>
-        </p>
-      )}
-      {!board.cursor && !board.loading && board.jobs.length > 0 && <p className="small">End of the list.</p>}
     </section>
   );
 }
 
 /** What the list holds, for the status line. */
-function statusLine(total: number | null, shown: number): string {
+function statusLine(total: number | null, page: number, last: number): string {
   if (total === null) return "";
-  if (total === 0 && shown === 0) return "No jobs match. Try fewer filters or another search.";
-  return `${jobsCount(total)}, newest first`;
+  if (total === 0) return "No jobs match. Try fewer filters or another search.";
+  return `${jobsCount(total)}, newest first${last > 1 ? ` · page ${page} of ${last}` : ""}`;
 }
 
 /** One job in the list: the job, where it is, when it went up, and Apply on the right. The title and Apply both go to the

@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
-import { FilterPanel, inUse, lastMonths, rangeChange } from "./FilterPanel.tsx";
+import { FilterPanel, inUse, lastMonths } from "./FilterPanel.tsx";
 import { DEFAULTS, readFilters } from "./filters.ts";
 
 /** The filter panel's markup for an address. */
@@ -24,16 +24,13 @@ test("a chip's count is a separate word for screen readers", () => {
   expect(panel("", facets)).toContain('New grad <span class="count">1,204</span>');
 });
 
-test("the range boxes: a whole start and end apply; a start alone runs to today on leaving; half-typed waits", () => {
-  const today = "2026-12-28";
-  expect(rangeChange("2026-12-01", "2026-12-20", "90d", false, today)).toBe("2026-12-01..2026-12-20");
-  expect(rangeChange("2026-12-05", "2026-12-05", "90d", false, today)).toBe("2026-12-05");
-  expect(rangeChange("2026-12-01", "", "90d", false, today)).toBeNull();
-  expect(rangeChange("2026-12-01", "", "90d", true, today)).toBe("2026-12-01..2026-12-28");
-  expect(rangeChange("0002-12-01", "", "90d", true, today)).toBeNull();
-  expect(rangeChange("2026-12-20", "2026-12-01", "90d", true, today)).toBeNull();
-  expect(rangeChange("", "", "2026-12-01..2026-12-20", true, today)).toBe("90d");
-  expect(rangeChange("", "", "3d", true, today)).toBeNull();
+test("there are no date boxes, but dates in an older address still show and can be taken off", () => {
+  const plain = renderToStaticMarkup(createElement(FilterPanel, { filters: DEFAULTS, facets: null, set: () => {}, startOpen: true }));
+  expect(plain).not.toContain('type="date"');
+  expect(plain).not.toContain("Remove the dates");
+  const old = readFilters("?window=2026-12-01..2026-12-20");
+  const html = renderToStaticMarkup(createElement(FilterPanel, { filters: old, facets: null, set: () => {}, startOpen: true }));
+  expect(html).toContain("from Dec 1, 2026 to Dec 20, 2026 ×");
 });
 
 test("the month picker lists this month and the ones before it, across a new year", () => {
@@ -49,7 +46,7 @@ test("folded, the panel shows only the filters in use, each removable", () => {
   expect(html).not.toContain("filter-rows\" class");
   expect(html).toContain("New grad ×");
   expect(html).toContain("Dropped in the last 3 months ×");
-  expect(html).toContain("Visa: sponsors visas ×");
+  expect(html).toContain("Explicitly sponsors visas ×");
   expect(html).toContain("Remote ×");
   expect(html).not.toContain("Hybrid");
 });
@@ -57,7 +54,7 @@ test("folded, the panel shows only the filters in use, each removable", () => {
 test("taking off a filter leaves the others", () => {
   const f = readFilters("?sponsorship=yes&citizenship=not_mentioned&clearance=not_mentioned");
   const used = inUse(f);
-  expect(used.map((u) => u.label)).toEqual(["New grad", "Entry", "Dropped in the last 3 months", "Visa: sponsors visas", "Open to all"]);
+  expect(used.map((u) => u.label)).toEqual(["New grad", "Entry", "Dropped in the last 3 months", "Explicitly sponsors visas", "Open to all"]);
   const open = used.find((u) => u.label === "Open to all");
   expect(open?.without).toEqual({ ...f, citizenship: "", clearance: "" });
   expect(inUse({ ...DEFAULTS, window: "all", levels: [] })).toEqual([]);
@@ -65,7 +62,7 @@ test("taking off a filter leaves the others", () => {
 
 test("visa chips start with not stated; citizenship offers open to all and the two requirements", () => {
   const html = panel("?citizenship=required");
-  expect(html.indexOf("Not stated")).toBeLessThan(html.indexOf("Sponsors visas"));
+  expect(html.indexOf("Not stated")).toBeLessThan(html.indexOf("Explicitly sponsors visas"));
   expect(html).toContain('aria-pressed="true">U.S. citizenship required</button>');
   expect(html).toContain('aria-pressed="false">Clearance required</button>');
 });

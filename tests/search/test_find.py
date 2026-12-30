@@ -395,6 +395,20 @@ def test_pages_with_a_query(board):
     assert everything(board, q="engineer", limit=3) == board(q="engineer")[0]
 
 
+def test_numbered_pages_give_the_same_jobs_as_following_the_cursor(board):
+    """Every page size, so some page starts in the dated jobs, ends in the undated ones, or starts among them."""
+    for kw in ({}, {"window": "30d"}, {"q": "engineer"}):
+        whole, page = board(**kw)
+        assert page.next_cursor is None
+        for limit in range(1, len(whole) + 1):
+            for number in range(1, len(whole) // limit + 2):
+                got, page = board(limit=limit, page=number, **kw)
+                start = (number - 1) * limit
+                assert got == whole[start : start + limit], (kw, limit, number)
+                assert (page.next_cursor is not None) == (start + limit < len(whole))
+                assert page.total_estimate == len(whole)
+
+
 def test_a_bad_cursor_is_refused(board):
     with pytest.raises(BadQuery):
         board(cursor="bm90IGEgY3Vyc29y")
@@ -451,10 +465,18 @@ def test_a_page_is_plain_data(board):
     json.dumps(dataclasses.asdict(page))  # the API can serve it as is
 
 
-def test_never_offset():
+def test_only_numbered_pages_skip_rows_and_never_many():
+    """Skipping rows costs more the further it goes, so numbered pages stop where the count does; cursors never skip."""
     import inspect
 
-    assert "OFFSET" not in inspect.getsource(engine).upper().replace("OFFSETS", "")
+    from appa.search.query import MAX_LIMIT, MAX_PAGE, encode_cursor
+
+    assert MAX_PAGE * MAX_LIMIT <= engine.COUNT_CAP
+    assert inspect.getsource(engine).upper().count("OFFSET") == 1  # in _select, with find()'s bounded skip
+    with pytest.raises(BadQuery):
+        Query(page=MAX_PAGE + 1)
+    with pytest.raises(BadQuery):
+        Query(page=2, cursor=encode_cursor(None, 7))
 
 
 def test_results_carry_facts_only(board):
