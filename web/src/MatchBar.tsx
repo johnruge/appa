@@ -1,6 +1,8 @@
-// Matching jobs to a résumé: the line under the search. Choosing a file is all it takes; there is nothing to check or fill
-// in first.
+// Matching jobs to a résumé: a button beside the search, with a small pop-up. Choosing a file is all it takes; there is
+// nothing to check or fill in first.
 import { type ChangeEvent, type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { Opener } from "./FilterBar.tsx";
+import { Icon } from "./parts.tsx";
 import { clean, FileProblem, MAX_RESUME, MAX_WANT, type Mine, readFile, warmUp } from "./resume.ts";
 
 type Props = {
@@ -10,8 +12,10 @@ type Props = {
   keep: (mine: Mine | null) => void;
 };
 
-/** A button to choose a résumé; with one, the order of the list, a line to say more, and a way to change or remove it. */
+/** A button that opens the choice of a file; with a résumé, also the order of the list, and in the pop-up a line to say
+more and a way to change or remove it. */
 export function MatchBar({ mine, on, sort, keep }: Props) {
+  const [open, setOpen] = useState(false);
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
   const [want, setWant] = useState(mine?.want ?? "");
   const file = useRef<HTMLInputElement>(null);
@@ -44,10 +48,12 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
       if (!resume) throw new FileProblem("There is nothing to match in that file. Try another one.");
       latest.current.keep({ want: latest.current.want, resume });
       setSaid(null);
+      setOpen(false);
       refocus();
     } catch (problem) {
       if (mine !== turn.current) return;
       setSaid({ text: problem instanceof FileProblem ? problem.message : "That file couldn't be read.", bad: true });
+      setOpen(true); // it may have been closed while the file was read
     }
   }
 
@@ -55,6 +61,7 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
   function remove() {
     turn.current++;
     setSaid(null);
+    setOpen(false);
     keep(null);
     refocus();
   }
@@ -62,34 +69,55 @@ export function MatchBar({ mine, on, sort, keep }: Props) {
   /** Match again with what the person added. */
   function add(e: FormEvent) {
     e.preventDefault();
-    if (mine) keep({ ...mine, want });
+    if (!mine) return;
+    keep({ ...mine, want });
+    setOpen(false);
+    refocus();
   }
 
   const pick = { type: "button" as const, onClick: () => file.current?.click(), onPointerEnter: warmUp, onFocus: warmUp };
   return (
     <div className="match">
       <input ref={file} type="file" hidden accept=".pdf,.docx,.txt,.md,application/pdf,text/plain" aria-label="Résumé file" onChange={choose} />
-      {mine
-        ? <>
-            <div className="order" role="group" aria-label="Order of the jobs">
-              <button ref={button} type="button" aria-pressed={on} onClick={() => sort(true)}>Best match</button>
-              <button type="button" aria-pressed={!on} onClick={() => sort(false)}>Newest</button>
-            </div>
-            <form className="want" onSubmit={add}>
-              <label className="unseen" htmlFor={id}>What kind of job do you want? (optional)</label>
-              <input id={id} value={want} maxLength={MAX_WANT} autoComplete="off" enterKeyHint="go"
-                placeholder="Want something specific? ML inference engineer…" onChange={(e) => setWant(e.target.value)} />
-              {want.trim() !== mine.want && <button type="submit" className="boxed">Update</button>}
-            </form>
-            <span className="file small">
-              <button className="quiet" {...pick}>{mine.resume ? "Change résumé" : "Add your résumé"}</button>
-              <button type="button" className="quiet" onClick={remove}>Remove</button>
-            </span>
-          </>
-        : <button ref={button} className="pill" data-on {...pick}>Match my résumé</button>}
-      <p role="status" className={said?.bad ? "small problem" : "small"}>{said?.text ?? (mine ? "" : ABOUT)}</p>
+      {mine && (
+        <div className="order" role="group" aria-label="Order of the jobs">
+          <button type="button" aria-pressed={on} onClick={() => sort(true)}>Best match</button>
+          <button type="button" aria-pressed={!on} onClick={() => sort(false)}>Newest</button>
+        </div>
+      )}
+      <Opener label={mine ? "My résumé" : "Match my résumé"} open={open} end onClose={() => setOpen(false)} button={
+        <button ref={button} type="button" className="pill" data-on={!mine || undefined} aria-haspopup="dialog" aria-expanded={open}
+          onClick={() => setOpen(!open)}>
+          {mine ? <>My résumé<Icon name="arrow" /></> : "Match my résumé"}
+        </button>
+      }>
+        <div className="resume">
+          {mine
+            ? <form onSubmit={add}>
+                <label htmlFor={id}>Want something specific?</label>
+                <div className="want">
+                  <input id={id} value={want} maxLength={MAX_WANT} autoComplete="off" enterKeyHint="go"
+                    placeholder="ML inference engineer" onChange={(e) => setWant(e.target.value)} />
+                  <button type="submit" className="boxed" disabled={want.trim() === mine.want}>Update</button>
+                </div>
+              </form>
+            : <>
+                <p>See the jobs that fit you best first.</p>
+                <button className="pill" data-on {...pick}>Choose a PDF or Word file</button>
+              </>}
+          {said && <p role="status" className={said.bad ? "small problem" : "small"}>{said.text}</p>}
+          <p className="small">{mine ? KEPT : PRIVATE}</p>
+        </div>
+        {mine && (
+          <div className="foot">
+            <button type="button" className="quiet" onClick={remove}>Remove</button>
+            <button className="boxed" {...pick}>{mine.resume ? "Change résumé" : "Add your résumé"}</button>
+          </div>
+        )}
+      </Opener>
     </div>
   );
 }
 
-const ABOUT = "PDF or Word, read on your device. We take out what looks like your name and contact details and send only the rest to find your jobs. We don't store it; this browser keeps it until you remove it.";
+const PRIVATE = "Your file stays on this device. We take out what looks like your name and contact details, use the rest to find your jobs, and don't store it.";
+const KEPT = "Your résumé is kept only in this browser, until you remove it.";

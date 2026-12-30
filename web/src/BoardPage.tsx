@@ -109,26 +109,27 @@ export function BoardPage({ search }: { search: string }) {
         <h1>New grad and entry-level jobs in the U.S., the day they're posted.</h1>
         <p className="small"><Freshness /></p>
       </header>
-      <form role="search" action="/" method="get" onSubmit={submit}>
-        <label className="unseen" htmlFor="q">Search job titles</label>
-        <input
-          id="q"
-          name="q"
-          className="q"
-          type="search"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="software engineer, nurse, analyst…"
-          maxLength={MAX_QUERY}
-          autoComplete="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="search"
-        />
-        <ReadingLine reading={board.reading} filters={filters} set={set} />
-      </form>
-
-      <MatchBar mine={mine} on={filters.match} sort={(on) => set({ ...filters, match: on })} keep={match} />
+      <div className="find">
+        <form role="search" action="/" method="get" onSubmit={submit}>
+          <label className="unseen" htmlFor="q">Search job titles</label>
+          <input
+            id="q"
+            name="q"
+            className="q"
+            type="search"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="software engineer, nurse, analyst…"
+            maxLength={MAX_QUERY}
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            enterKeyHint="search"
+          />
+        </form>
+        <MatchBar mine={mine} on={filters.match} sort={(on) => set({ ...filters, match: on })} keep={match} />
+      </div>
+      <ReadingLine reading={board.reading} filters={filters} set={set} />
       <FilterBar filters={filters} facets={facets} places={places} total={board.loading || filters.match ? null : board.total} set={set} />
 
       <Results table={table} board={board} match={filters.match} now={now} remember={remember} again={again} page={filters.page}
