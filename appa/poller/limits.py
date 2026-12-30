@@ -36,10 +36,10 @@ log = logging.getLogger(__name__)
 class HostPaused(httpx.TransportError):
     """The host asked us to slow down (429/403) or showed a browser check, and its pause hasn't ended."""
 
-    def __init__(self, message: str, left: float = 0):
-        """`left` is how many seconds the pause still lasts."""
+    def __init__(self, message: str, left: float = 0, host: str = ""):
+        """`left` is how many seconds the pause still lasts, `host` which host it is."""
         super().__init__(message)
-        self.left = left
+        self.left, self.host = left, host
 
 
 class Challenged(HostPaused):
@@ -79,12 +79,12 @@ class Limiter:
             },
         )
         if row is None:
-            raise HostPaused(f"{host} is paused", self.left(host))
+            raise HostPaused(f"{host} is paused", self.left(host), host)
         wait, challenges = row
         if wait > 0:
             self.sleep(wait)
             if not challenges and (left := self.left(host)):
-                raise HostPaused(f"{host} was paused while this request waited", left)
+                raise HostPaused(f"{host} was paused while this request waited", left, host)
         return challenges
 
     def pause(self, host: str, seconds: float | None = None) -> None:

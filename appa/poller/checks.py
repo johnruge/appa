@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from urllib.parse import urlparse
 
 import httpx
 from psycopg_pool import ConnectionPool
@@ -47,16 +48,16 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
 
 def status(url: str) -> int | None:
     """The HTTP status of fetching the link (after redirects); None when there was no answer. Raises HostPaused when
-    the link's host is left alone just now."""
+    the link's own host is left alone just now, so that it wasn't asked."""
     try:
         http.get_text(url)
         return 200
     except httpx.HTTPStatusError as e:
         return e.response.status_code
     except limits.HostPaused as e:
-        if isinstance(e, limits.Challenged):
-            return None
-        raise  # it wasn't asked
+        if e.host == limits.pace_key(urlparse(url).hostname or ""):
+            raise
+        return None  # it was asked, and showed a browser check or sent us on to a host that is paused
     except Exception as e:  # blocked, timed out, unreachable: unknown, not gone
         log.info("check of job link failed: %s", type(e).__name__)
         return None
@@ -68,7 +69,9 @@ def check_one(pool: ConnectionPool, job: dict, now: datetime) -> str:
         code = None if publish.is_aggregator(job["url"]) else status(job["url"])
     except limits.HostPaused:
         with pool.connection() as conn:
-            conn.execute("UPDATE jobs SET last_checked_at = NULL WHERE id = %s", (job["id"],))  # due again, not checked
+            conn.execute(  # not checked: due again as soon as its host is open (due() waits for that)
+                "UPDATE jobs SET last_checked_at = NULL WHERE id = %s", (job["id"],)
+            )
         return "later"
     result = "closed" if code in GONE else "open" if code and code < 400 else "unknown"
     with pool.connection() as conn:

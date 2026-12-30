@@ -370,6 +370,25 @@ def test_a_link_that_was_not_asked_because_its_site_shows_checks_is_due_again(po
     assert poller.check_links()["checked"] == 2
 
 
+def test_a_link_that_leads_to_a_paused_site_is_not_asked_again_in_each_round(poller, pg, lst, clock):
+    sid = add_list(pg)
+    lst.rows = [gh(1)]
+    read(poller, sid)
+    clock.advance(days=8)
+    poller.limiter.pause("moved.example")
+    asked = []
+
+    def site(request):
+        """The link sends us on to another site."""
+        asked.append(request)
+        return httpx.Response(302, headers={"location": "https://moved.example/1"})
+
+    poller.transport.inner = httpx.MockTransport(site)
+    for _ in range(3):
+        poller.check_links()
+    assert len(asked) == 1
+
+
 def test_a_later_page_that_is_refused_does_not_lose_the_first_ones(poller, pg, clock, monkeypatch):
     from appa.feeds.boards import workday
 
