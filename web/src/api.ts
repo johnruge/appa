@@ -43,7 +43,6 @@ export type Job = {
   reposted: boolean;
   closed: boolean;
   close_match?: boolean;
-  why?: string[]; // when matching a résumé: the person's own words that the posting has
   copies?: number; // and how many other places the same posting is in
 };
 
@@ -132,12 +131,26 @@ export function readJson(text: string): unknown {
 
 export const api = {
   jobs: (params: URLSearchParams, signal?: AbortSignal) => get<JobsPage>(withQuery("/api/jobs", params), signal),
-  match: (params: URLSearchParams, mine: Mine, signal?: AbortSignal) => get<JobsPage>(withQuery("/api/match", params), signal, mine),
+  match: (params: URLSearchParams, mine: Mine, signal?: AbortSignal) => patiently(() => get<JobsPage>(withQuery("/api/match", params), signal, mine), signal),
   facets: (params: URLSearchParams, signal?: AbortSignal) => get<Facets>(withQuery("/api/facets", params), signal),
   places: (signal?: AbortSignal) => get<{ places: Place[] }>("/api/places", signal),
   job: (id: number, signal?: AbortSignal) => get<JobDetail>(`/api/jobs/${id}`, signal),
   stats: (signal?: AbortSignal) => get<Stats>("/api/stats", signal),
 };
+
+const TRIES = 15; // with at most 5 seconds between them: a server that has just started is ready within a minute
+
+/** Ask, and ask again by itself while the server says it is starting or busy and when to come back. */
+export async function patiently<T>(ask: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  for (let left = TRIES; ; left--) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 503 || !e.retryAfter || left <= 1 || signal?.aborted) throw e;
+      await new Promise((go) => setTimeout(go, Math.min(e.retryAfter, 5) * 1000));
+    }
+  }
+}
 
 /** The path with its query string, or the bare path when there are no parameters. */
 function withQuery(path: string, params: URLSearchParams): string {

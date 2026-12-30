@@ -156,7 +156,7 @@ export function Results({ table, board, match = false, now, remember, again, pag
       <div ref={table} className="table" tabIndex={-1}>
         <div className="heading small">
           <p role="status" className={board.problem ? "problem" : board.loading ? "working" : undefined}>
-            {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last, match))}
+            {board.problem || (board.loading ? (match ? "Finding your matches…" : "Loading jobs…") : past ? `There is no page ${page}.` : statusLine(board.total, page, last, match))}
           </p>
           {board.jobs.length > 0 && <><span aria-hidden="true">Location</span><span aria-hidden="true" className="when">Dropped</span></>}
         </div>
@@ -199,7 +199,6 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
           {job.company}
           {facts.terms && <span className="terms-line">{` · ${facts.terms}`}</span>}
         </p>
-        {job.why && job.why.length > 0 && <p className="why">Shared: {job.why.join(", ")}</p>}
       </div>
       <div className="where small">
         {facts.where && <p className="place" title={facts.where}>{facts.where}</p>}

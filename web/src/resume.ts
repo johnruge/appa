@@ -163,9 +163,8 @@ const cased = (part: string) =>
   [part, part.toUpperCase(), part.toLowerCase().replace(/(?<!\p{L})\p{L}/gu, (letter) => letter.toUpperCase())];
 
 /** A résumé without what looks like who the person is: name, contact details, addresses, schools, places and dates.
-What is left is what they can do, line by line. It goes by rules, so it can miss something: the person sees the result.
-`start`: the text is a résumé's beginning, where a name may stand even without contact details. */
-export function clean(text: string, start = true): string {
+What is left is what they can do, line by line. It goes by rules, so it can miss something in an unusual layout. */
+export function clean(text: string): string {
   const lines = text.replace(/\S{200,}/g, " ").slice(0, 60_000) // a picture in the text would take minutes
     .normalize("NFKC").replace(/\r\n?/g, "\n").split("\n")
     .map((l) => l.trim().replace(/\s{2,}|\t/g, "\t").replace(/^(?:full )?name\s*[:\t]\s*/i, "")); // a wide gap keeps an employer on the left from the town on the right
@@ -174,7 +173,7 @@ export function clean(text: string, start = true): string {
   const sure = top.some((l) => CONTACT.test(l));
   const { own, others } = handlesIn(said);
   const names = namesFrom(own, said);
-  if (!names.length && (start || sure)) names.push(nameIn(top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "", sure));
+  if (!names.length) names.push(nameIn(top.find((l) => !HEADING.test(l) && !(sure && CONTACT.test(l) && !nameIn(l, true))) ?? "", sure));
   names.push(...namesFrom(others, said));
   if (!names[0]) names.shift();
   const whole = names.length ? new RegExp(`(?<!\\p{L})(?:${names.map((n) => n.split(" ").map(escaped).join("\\s+")).join("|")})(?!\\p{L})`, "giu") : null;
@@ -228,22 +227,27 @@ export function fitted({ resume, want }: Mine): Mine {
   return mine;
 }
 
+/** Fetch the part that reads PDFs, for someone who seems about to choose a file. */
+export function warmUp() {
+  void import("./pdf.ts").catch(() => {}); // readFile() says so if it can't be had
+}
+
 /** The text of a PDF, Word (.docx) or plain text file. What kind it is comes from what is in it, not from its name. */
 export async function readFile(file: Blob): Promise<string> {
-  if (file.size > MAX_FILE) throw new FileProblem("That file is over 10 MB. Choose a smaller one, or paste the text.");
+  if (file.size > MAX_FILE) throw new FileProblem("That file is over 10 MB. Choose a smaller one.");
   const data = new Uint8Array(await file.arrayBuffer());
   const starts = (...bytes: number[]) => bytes.every((b, i) => data[i] === b);
   let text: string;
   try {
     if (starts(0x25, 0x50, 0x44, 0x46)) text = await (await import("./pdf.ts")).pdfText(data); // loaded only when needed
     else if (starts(0x50, 0x4b)) text = await docxText(data);
-    else if (starts(0xd0, 0xcf) || starts(0x7b, 0x5c, 0x72, 0x74, 0x66)) throw new FileProblem("That is an older Word file. Save it as PDF or .docx, or paste the text.");
+    else if (starts(0xd0, 0xcf) || starts(0x7b, 0x5c, 0x72, 0x74, 0x66)) throw new FileProblem("That is an older Word file. Save it as PDF or .docx and choose that.");
     else text = new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch (e) {
     if (e instanceof FileProblem) throw e;
-    throw new FileProblem("That file couldn't be read. Try a PDF or .docx, or paste the text.");
+    throw new FileProblem("That file couldn't be read. Try a PDF or .docx.");
   }
-  if (text.replace(/\s/g, "").length < 100) throw new FileProblem("There is hardly any text in that file; it may be a picture. Paste the text instead.");
+  if (text.replace(/\s/g, "").length < 100) throw new FileProblem("There is hardly any text in that file; it may be a picture. Try the Word file it was made from, or a PDF saved from it.");
   return text;
 }
 
@@ -298,7 +302,7 @@ async function unzipped(data: Uint8Array, wanted: string): Promise<Uint8Array> {
     }
     at += 46 + name + extra + note;
   }
-  throw new FileProblem("That isn't a Word document. Try a PDF or .docx, or paste the text.");
+  throw new FileProblem("That isn't a Word document. Try a PDF or .docx.");
 }
 
 /** Unpacked data, giving up past MAX_UNPACKED. */

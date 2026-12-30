@@ -1,7 +1,7 @@
-// Matching jobs to a résumé: the line under the search that offers it, or says it is on, and the panel to add one.
-import { type ChangeEvent, type ClipboardEvent, type FormEvent, useId, useRef, useState } from "react";
-import { Sheet } from "./FilterBar.tsx";
-import { clean, FileProblem, MAX_RESUME, MAX_WANT, type Mine, readFile } from "./resume.ts";
+// Matching jobs to a résumé: the line under the search. Choosing a file is all it takes; there is nothing to check or fill
+// in first.
+import { type ChangeEvent, type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { clean, FileProblem, MAX_RESUME, MAX_WANT, type Mine, readFile, warmUp } from "./resume.ts";
 
 type Props = {
   mine: Mine | null;
@@ -10,111 +10,64 @@ type Props = {
   keep: (mine: Mine | null) => void;
 };
 
-/** What the matching goes by, in a few words. */
-export function goesBy({ resume, want }: Mine): string {
-  if (resume && want) return `your résumé and “${want}”`;
-  return resume ? "your résumé" : `“${want}”`;
-}
-
-/** The line under the search: a button to add a résumé; with one, the order of the list and a way to change it. */
+/** A button to choose a résumé; with one, the order of the list, a line to say more, and a way to change or remove it. */
 export function MatchBar({ mine, on, sort, keep }: Props) {
-  const [open, setOpen] = useState(false);
-  const bar = useRef<HTMLDivElement>(null);
-  const closed = () => {
-    setOpen(false);
-    // The button that opened the panel may have made way for another: the focus goes to the one that is there now.
-    requestAnimationFrame(() => bar.current?.querySelector<HTMLButtonElement>("[aria-haspopup]")?.focus());
-  };
-  return (
-    <div className="match" ref={bar}>
-      {mine
-        ? <>
-            <div className="order" role="group" aria-label="Order of the jobs">
-              <button type="button" aria-pressed={on} onClick={() => sort(true)}>Best match</button>
-              <button type="button" aria-pressed={!on} onClick={() => sort(false)}>Newest</button>
-            </div>
-            <p className="small">{on ? `Matched to ${goesBy(mine)}.` : `Best match goes by ${goesBy(mine)}.`}</p>
-            <button type="button" className="quiet" aria-haspopup="dialog" onClick={() => setOpen(true)}>Change</button>
-          </>
-        : <>
-            <button type="button" className="pill" aria-haspopup="dialog" onClick={() => setOpen(true)}>Match my résumé</button>
-            <p className="small">Puts the jobs that fit you first. The file stays on your device.</p>
-          </>}
-      {open && <Panel mine={mine} keep={keep} onClose={closed} />}
-    </div>
-  );
-}
-
-const TAKEN_OUT = "We took out what looks like your name, contact details, schools, places and dates. Check the text below and delete anything left.";
-
-/** The panel: what kind of job, the résumé as a file or as text, and what becomes of it. What the box shows is what is
-sent: the text is cleaned when it comes in, never after. */
-function Panel({ mine, keep, onClose }: { mine: Mine | null; keep: (mine: Mine | null) => void; onClose: () => void }) {
-  const [want, setWant] = useState(mine?.want ?? "");
-  const [resume, setResume] = useState(mine?.resume ?? "");
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
-  const [reading, setReading] = useState(false);
+  const [want, setWant] = useState(mine?.want ?? "");
   const file = useRef<HTMLInputElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const nothing = !resume.trim() && !want.trim();
+  const reading = said !== null && !said.bad;
+  useEffect(() => setWant(mine?.want ?? ""), [mine]); // also when it was changed in another tab
 
-  /** Read the chosen file here and show what is left of it. */
+  /** Read the chosen file here, take out who the person is, and match. */
   async function choose(e: ChangeEvent<HTMLInputElement>) {
     const chosen = e.target.files?.[0];
     e.target.value = ""; // so that the same file can be chosen again
     if (!chosen) return;
-    setReading(true);
-    setSaid({ text: "Reading the file…" });
+    setSaid({ text: "Reading your résumé…" });
     try {
-      setResume(clean(await readFile(chosen)).slice(0, MAX_RESUME));
-      setSaid({ text: TAKEN_OUT });
+      const resume = clean(await readFile(chosen)).slice(0, MAX_RESUME);
+      if (!resume) throw new FileProblem("There is nothing to match in that file. Try another one.");
+      keep({ want, resume });
+      setSaid(null);
+      requestAnimationFrame(() => button.current?.focus()); // the button that was pressed may be gone
     } catch (problem) {
       setSaid({ text: problem instanceof FileProblem ? problem.message : "That file couldn't be read.", bad: true });
     }
-    setReading(false);
   }
 
-  /** Clean a pasted résumé before it lands in the box. A few words are put in as they are. */
-  function paste(e: ClipboardEvent<HTMLTextAreaElement>) {
-    const text = e.clipboardData.getData("text/plain");
-    if (text.length < 200 && !/\n.*\S/.test(text.trim())) return;
+  /** Match again with what the person added. */
+  function add(e: FormEvent) {
     e.preventDefault();
-    const { selectionStart, selectionEnd } = e.currentTarget;
-    setResume((resume.slice(0, selectionStart) + clean(text, !resume.slice(0, selectionStart).trim()) + resume.slice(selectionEnd)).slice(0, MAX_RESUME));
-    setSaid({ text: TAKEN_OUT });
+    if (mine) keep({ ...mine, want });
   }
 
+  const pick = { type: "button" as const, disabled: reading, onClick: () => file.current?.click(), onPointerEnter: warmUp, onFocus: warmUp };
   return (
-    <Sheet title="Match my résumé" full onClose={onClose} foot={(done) => (
-      <div className="foot">
-        {mine ? <button type="button" className="quiet" onClick={() => { keep(null); done(); }}>Remove</button> : <span />}
-        <button type="submit" form={id} className="pill" data-on disabled={nothing || reading}>Show my matches</button>
-      </div>
-    )}>
-      <form id={id} className="mine" onSubmit={(e: FormEvent<HTMLFormElement>) => {
-        e.preventDefault();
-        keep({ want, resume });
-        e.currentTarget.closest("dialog")?.close(); // the browser gives the focus back to the button that opened it
-      }}>
-        <label htmlFor={`${id}-want`}>What kind of job do you want?</label>
-        <input id={`${id}-want`} value={want} maxLength={MAX_WANT} autoComplete="off" placeholder="ML inference engineer, data analyst"
-          onChange={(e) => setWant(e.target.value)} aria-describedby={`${id}-want-note`} />
-        <p id={`${id}-want-note`} className="small">Your own words, as narrow as you like. It helps the matches a lot.</p>
-
-        <label htmlFor={`${id}-resume`}>Your résumé</label>
-        <div className="file">
-          <button type="button" className="boxed" disabled={reading} onClick={() => file.current?.click()}>Choose a file</button>
-          <span className="small">PDF, Word (.docx) or text, or paste it below</span>
-          <input ref={file} type="file" hidden accept=".pdf,.docx,.txt,.md,application/pdf,text/plain" aria-label="Résumé file" onChange={choose} />
-        </div>
-        <p role="status" className={said?.bad ? "small problem" : "small"}>{said?.text}</p>
-        <textarea id={`${id}-resume`} value={resume} rows={12} spellCheck={false} placeholder="Paste your résumé here"
-          onPaste={paste} onChange={(e) => setResume(e.target.value)} />
-        <p className="small">
-          The file is read on your device and never sent. The text above is sent to put the jobs in order, just as you see
-          it; our server doesn't store it. It stays in this browser until you remove it.
-        </p>
-      </form>
-    </Sheet>
+    <div className="match">
+      <input ref={file} type="file" hidden accept=".pdf,.docx,.txt,.md,application/pdf,text/plain" aria-label="Résumé file" onChange={choose} />
+      {mine
+        ? <>
+            <div className="order" role="group" aria-label="Order of the jobs">
+              <button ref={button} type="button" aria-pressed={on} onClick={() => sort(true)}>Best match</button>
+              <button type="button" aria-pressed={!on} onClick={() => sort(false)}>Newest</button>
+            </div>
+            <form className="want" onSubmit={add}>
+              <label className="unseen" htmlFor={id}>What kind of job do you want? (optional)</label>
+              <input id={id} value={want} maxLength={MAX_WANT} autoComplete="off" enterKeyHint="go"
+                placeholder="Want something specific? ML inference engineer…" onChange={(e) => setWant(e.target.value)} />
+              {want.trim() !== mine.want && <button type="submit" className="boxed">Update</button>}
+            </form>
+            <span className="small">
+              <button className="quiet" {...pick}>{mine.resume ? "Change résumé" : "Add your résumé"}</button>
+              <button type="button" className="quiet" onClick={() => { setSaid(null); keep(null); }}>Remove</button>
+            </span>
+          </>
+        : <button ref={button} className="pill" data-on {...pick}>Match my résumé</button>}
+      <p role="status" className={said?.bad ? "small problem" : "small"}>{said?.text ?? (mine ? "" : ABOUT)}</p>
+    </div>
   );
 }
+
+const ABOUT = "PDF or Word. The file stays on your device: we take out your name and contact details, and use only your skills and experience to find your jobs.";

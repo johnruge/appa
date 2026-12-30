@@ -44,7 +44,7 @@ posting_read: false means appa has only the title so far, not the posting: the l
 
 POST /api/match  with Content-Type: application/json and {"resume": "...", "want": "..."}  ->  {jobs: [...], total_estimate, reading}
 
-The best-fitting jobs first, at most 300, compared by words and by meaning. Give either text or both; both is best. resume: up to 12,000 characters. want: what kind of job, in up to 200 characters ("ML inference engineer"). The parameters of /api/jobs work here too, in the address, with page instead of cursor. Each job also has why (words of the résumé that its posting has) and copies (how many other places have the same posting).
+The best-fitting jobs first, at most 300, compared by words and by meaning. Give either text or both; both is best. resume: up to 12,000 characters. want: what kind of job, in up to 200 characters ("ML inference engineer"). The parameters of /api/jobs work here too, in the address, with page instead of cursor. Each job also has copies (how many other places have the same posting).
 Before you send a résumé, ask the person, and take out their name, contact details, schools and dates: they don't help. The server doesn't store what you send.
 The order is a suggestion, not a check: read each posting's facts before you recommend it.
 

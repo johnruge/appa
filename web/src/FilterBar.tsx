@@ -205,7 +205,7 @@ function Opener({ label, button, open, onClose, children }: { label: string; but
   );
 }
 
-/** A panel over the page: all the filters (or a résumé) from the right, or on a phone one list from the bottom. */
+/** A panel over the page: all the filters from the right, or on a phone one list from the bottom. */
 export function Sheet({ title, full, onClose, foot, children }: {
   title: string; full: boolean; onClose: () => void; foot: (done: () => void) => ReactNode; children: ReactNode;
 }) {

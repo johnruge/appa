@@ -104,11 +104,6 @@ describe("clean", () => {
     expect(clean(`Maria Quill\nmquill@example.com\nSKILLS\nSQL\nA\nB\nC\nD\n${line}`)).toBe(`SKILLS\nSQL\nA\nB\nC\nD${left && `\n${left}`}`);
   });
 
-  it("takes no first line for a name in text added further down", () => {
-    expect(clean("Microsoft Excel\nPower BI", false)).toBe("Microsoft Excel\nPower BI");
-    expect(clean("Maria Lopez\nx1@example.com\nPower BI", false)).toBe("Power BI");
-  });
-
   it("takes the contact line at the top out whole, with its labels", () => {
     expect(clean("Maria Quill\nEmail: mq@example.com | LinkedIn | GitHub | mariaquill.dev | Akron, OH\nSQL")).toBe("SQL");
   });
