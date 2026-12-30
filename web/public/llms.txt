@@ -1,10 +1,10 @@
 # appa: a job board you can search for someone
 
-appa lists jobs read straight from employers' own career pages, in every field, with a focus on people starting out (new grads, entry level, interns). Every job links to the employer's page, where the person applies. You can't apply through appa, and you shouldn't apply for anyone without asking them.
+appa lists U.S. jobs for people starting out (new grads, entry level, interns), in every field, read straight from employers' own career pages. Jobs that are only mid-level or senior, or only outside the U.S., are not on it; a job that only says "Remote" is. Every job links to the employer's page, where the person applies. You can't apply through appa, and you shouldn't apply for anyone without asking them.
 
 Tags (level, visa, workplace, salary...) come from written rules over the posting's own words, never from AI. A tag is set only when the posting says it plainly; "unknown" or "not_mentioned" means the posting didn't say. Treat those as unknown, not as no.
 
-No key or login. Every request is a plain GET on this site and answers JSON.
+No key or login. Every request is a plain GET on this site, except matching a résumé (a POST), and answers JSON.
 
 ## Search jobs
 
@@ -13,7 +13,7 @@ GET /api/jobs  ->  {jobs: [...], next_cursor, total_estimate, reading}
 Newest first. Every parameter is optional. Lists are comma-separated (level=new_grad,entry).
 
 - q: words in the job title. Typos and short forms are fine ("foward deployed", "FDE", "swe"). Level words in q ("intern", "new grad") also filter by that level; add level_words=false to stop that.
-- level: new_grad, entry, intern, mid, senior, unconfirmed, mixed. A job whose years range spans levels counts for each ("2-4 years" is entry and mid).
+- level: new_grad, entry, intern, unconfirmed (the posting gives no level or years), mixed (an entry title that asks for 3+ years). A job whose years range spans levels counts for each.
 - window: when the job went up. 1d, 3d, 7d, 30d, 90d, week (since Monday), month (since the 1st), all, a month (2026-12), a day (2026-12-27) or a range (2026-12-01..2026-12-27). Default: all. Days are New York days.
 - sponsorship: yes, no, unknown (does the posting say it sponsors visas).
 - citizenship: required, not_mentioned (U.S. citizenship).
@@ -21,8 +21,8 @@ Newest first. Every parameter is optional. Lists are comma-separated (level=new_
 - workplace: remote, hybrid, onsite, unknown.
 - job_type: full_time, part_time, contract, internship, temporary, unknown.
 - family: software, data_ml, it_security, hardware, engineering, product, design, science_research, sales, marketing, customer_support, operations, finance_accounting, legal, people_hr, healthcare, education, consulting, admin, trades_manufacturing, retail_hospitality, media_writing, other.
-- place: where the job is, from GET /api/places. A country (US, GB, CA...), a U.S. state (US-NY) or a city (US-NY/New York, GB/London). A comma list means any of them. A job listed in several places is in each: "San Francisco; New York" matches US-CA and US-NY. Use the exact values /api/places gives.
-- country: a two-letter code; region: a U.S. state code (NY). Shorter forms of place.
+- place: where the job is, from GET /api/places. A U.S. state (US-NY) or a city (US-NY/New York). A comma list means any of them. A job listed in several places is in each: "San Francisco; New York" matches US-CA and US-NY. Use the exact values /api/places gives.
+- region: a U.S. state code (NY). A shorter form of place.
 - salary_min: a yearly amount; keeps jobs whose posted pay reaches it.
 - deadline_within: days; keeps jobs whose posting gives an application deadline that soon.
 - hide_reposts: true hides jobs the company closed and posted again within 30 days.
@@ -40,15 +40,23 @@ duties and asks: up to 10 lines each in the posting's own words, what the person
 Quote the evidence when you tell the person why a job fits.
 posting_read: false means appa has only the title so far, not the posting: the level is a guess from the title, and "unknown", "not_mentioned" or null says nothing yet. Read the employer's page before you recommend the job.
 
+## Match a résumé
+
+POST /api/match  with Content-Type: application/json and {"resume": "...", "want": "..."}  ->  {jobs: [...], total_estimate, reading}
+
+The best-fitting jobs first, at most 300, compared by words and by meaning. Give either text or both; both is best. resume: up to 12,000 characters. want: what kind of job, in up to 200 characters ("ML inference engineer"). The parameters of /api/jobs work here too, in the address, with page instead of cursor. Each job also has why (words of the résumé that its posting has) and copies (how many other places have the same posting).
+Before you send a résumé, ask the person, and take out their name, contact details, schools and dates: they don't help. The server doesn't store what you send.
+The order is a suggestion, not a check: read each posting's facts before you recommend it.
+
 ## Counts and freshness
 
 GET /api/facets  ->  how many jobs each filter value has, under the same parameters as /api/jobs.
-GET /api/places  ->  every place with open jobs and how many each has, most first: {places: [{place, jobs}]}.
+GET /api/places  ->  every U.S. state and city with open jobs and how many each has, most first: {places: [{place, jobs}]}.
 GET /api/stats   ->  open jobs, new today, and when the board was last read.
 
 ## Manners
 
-- At most 120 requests a minute and 5,000 a day for each of /api/jobs, /api/jobs/{id} and /api/facets, and 30 a minute for /api/places (it changes every few minutes at most; fetch it once). Too many answers 429 with a Retry-After header in seconds; wait that long and try again.
+- At most 120 requests a minute and 5,000 a day for each of /api/jobs, /api/jobs/{id} and /api/facets, 30 a minute for /api/places (it changes every few minutes at most; fetch it once), and 20 a minute and 400 a day for /api/match. Too many answers 429 with a Retry-After header in seconds; wait that long and try again.
 - Ask for what you need: filter on the server instead of paging through everything.
 - Link the person to the job's url so they apply on the employer's own page.
 

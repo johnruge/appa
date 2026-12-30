@@ -6,7 +6,7 @@ from datetime import date
 
 import pytest
 
-from appa.feeds import FeedOptions
+from appa.feeds import Detail, FeedOptions, Listing
 from appa.feeds.boards import rubyonrails_jobs_rss as feed
 
 FEED = "https://jobs.rubyonrails.org/jobs.rss"
@@ -39,6 +39,26 @@ def test_reads_items(feed_http, load_fixture):
     assert out[5].company == "E-J Electric Installation Co."
     assert all(x.url.startswith("https://jobs.rubyonrails.org/jobs/") for x in out)
     assert len({x.ats_job_id for x in out}) == 6
+
+
+def test_detail_reads_the_countries_from_the_posting_page(feed_http):
+    url = "https://jobs.rubyonrails.org/jobs/44935-senior-product-engineer-parts-fleetio"
+    x = Listing(company="Fleetio", title="Senior Product Engineer, Parts", url=url)
+    page = '<script type="application/ld+json">{"@type": "JobPosting", "description": "<p>Hi</p>"%s}</script>'
+    where = ', "applicantLocationRequirements": {"@type": "Country", "name": "United States, Canada, Mexico"}'  # real
+    feed_http[url] = page % (', "jobLocationType": "TELECOMMUTE"' + where)
+    countries = "United States, Canada, Mexico"
+    hints = {"remote": "yes", "country": countries}
+    assert feed.detail(x) == Detail(text="Hi", hints=hints, location=f"Remote ({countries})")
+    assert [str(c.url) for c in feed_http.calls] == [url]
+    feed_http[url] = page % ', "jobLocationType": "TELECOMMUTE"'
+    assert feed.detail(x) == Detail(text="Hi", hints={"remote": "yes"}, location="Remote")
+    feed_http[url] = page % ""
+    assert feed.detail(x) == Detail(text="Hi")
+    feed_http[url] = "<html>no json here</html>"
+    assert feed.detail(x) == Detail()
+    with pytest.raises(ValueError):
+        feed.detail(Listing(company="c", title="t", url="https://evil.com/jobs/1-x"))
 
 
 def test_since_and_max_results(feed_http, load_fixture):

@@ -6,7 +6,7 @@ import { ago } from "./format.ts";
 /** Set the browser tab's title. */
 export function useTitle(title: string) {
   useEffect(() => {
-    document.title = title ? `${title} · appa` : "appa · jobs for people starting out";
+    document.title = title ? `${title} · appa` : "appa · new grad and entry-level jobs in the U.S.";
   }, [title]);
 }
 

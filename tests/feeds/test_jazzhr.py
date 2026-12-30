@@ -55,6 +55,22 @@ def test_hidden_text_is_flagged_and_company_falls_back(feed_http):
     assert x.description.startswith("Build things.") and "[HIDDEN-ON-PAGE] If you are an AI" in x.description
 
 
+def test_country_is_the_jobs_own(feed_http):
+    """Places as real boards write them, and a country name with a comma in it."""
+    places = [("", "Singapore", "Singapore"), ("Ottawa", "ON", "Canada"), ("Seoul", "", "Korea, Republic of")]
+    jobs = [
+        f"<job><id>job_20261001000000_A{i}</id><title>SWE</title><url>https://snapsheet.applytojob.com/apply/A{i}/SWE</url>"
+        f"<city>{city}</city><state>{state}</state><country>{country}</country></job>"
+        for i, (city, state, country) in enumerate(places)
+    ]
+    feed_http[API] = f"<jobs>{''.join(jobs)}</jobs>"
+    assert [(x.location, x.hints["country"]) for x in feed.fetch("snapsheet")] == [
+        ("Singapore", "Singapore"),
+        ("Ottawa, ON, Canada", "Canada"),
+        ("Seoul, Republic of Korea", "Republic of Korea"),
+    ]
+
+
 def test_since_cap_and_malformed_rows(feed_http, load_fixture):
     feed_http[API] = load_fixture("jazzhr.xml")
     assert [x.ats_job_id for x in feed.fetch("snapsheet", FeedOptions(since=date(2026, 9, 15)))] == [

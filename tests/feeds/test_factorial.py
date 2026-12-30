@@ -7,7 +7,7 @@ import re
 import httpx
 import pytest
 
-from appa.feeds import FeedOptions
+from appa.feeds import Detail, FeedOptions, Listing
 from appa.feeds.boards import factorial as feed
 
 BOARD = "https://careers.factorial.com/"
@@ -68,6 +68,27 @@ def test_describe(feed_http, load_fixture):
     text = feed.describe(swe)
     assert text.startswith("Hello!") and "Rails and React" in text and "<p" not in text
     assert str(feed_http.calls[-1].url) == JOB
+
+
+def test_detail_states_country_and_place(feed_http, load_fixture):
+    page = load_fixture("factorial_job.html").decode()
+    x = Listing(company="Factorial", title="Staff Software Engineer", url=JOB)
+    feed_http[JOB] = page
+    d = feed.detail(x)
+    assert d.hints == {"country": "ES"} and d.location == "" and d.text == feed.describe(x)
+    # the posting's fact list, as real pages show it
+    facts = "".join(
+        f"<li class='flex items-center border-b border-gray-50'><span></span><span>{f}</span></li>"
+        for f in ("Permanent", "Full time", "€60,000 - €120,000 Annual", "A Coruña, Galicia,\n Spain", "Engineering")
+    )
+    feed_http[JOB] = page.replace("<div class='styledText'>", f"<ul>{facts}</ul><div class='styledText'>")
+    assert feed.detail(x).location == "A Coruña, Galicia, Spain"
+    # listed under several cities, but the page gives only one address: its country isn't the whole job's
+    both = feed.detail(x.model_copy(update={"location": "A Coruña; New York"}))
+    assert both.hints == {} and both.location == "A Coruña, Galicia, Spain"
+    # a remote posting has no JSON-LD and no place: nothing is claimed
+    feed_http[JOB] = "<li class='border-b'>Remote</li><div class='styledText'><p>Hello</p></div>"
+    assert feed.detail(x) == Detail(text="Hello")
 
 
 def test_describe_flags_hidden_text_and_falls_back_to_json_ld(feed_http, load_fixture):

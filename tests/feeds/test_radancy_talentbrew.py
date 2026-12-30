@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -54,6 +56,75 @@ def test_describe_reads_json_ld(feed_http, load_fixture):
         feed.describe(Listing(company="x", title="y", url="https://evil.com/jobs/1/x/job"))
     with pytest.raises(ValueError):
         feed.describe(Listing(company="x", title="y", url=f"{HOST}/category/software-jobs/27595/1/1"))
+
+
+def _page(**posting) -> str:
+    """A job page with this JobPosting in its JSON-LD."""
+    return f'<script type="application/ld+json">{json.dumps({"@type": "JobPosting", **posting})}</script>'
+
+
+def _at(city: str, region: str, country) -> dict:
+    """A jobLocation as TalentBrew writes it (empty strings for what it doesn't know)."""
+    address = {"addressLocality": city, "addressRegion": region, "addressCountry": country}
+    return {"@type": "Place", "address": {"@type": "PostalAddress", **address}}
+
+
+def test_detail_reads_country_and_place(feed_http, load_fixture):
+    feed_http[FIRST_JOB] = load_fixture("radancy_talentbrew_job.html")
+    x = Listing(company="Intuit", title="swe 2", url=FIRST_JOB, location="Mountain View")
+    d = feed.detail(x)
+    assert len(feed_http.calls) == 1
+    assert d.location == "Mountain View, California, United States"
+    assert d.hints == {"country": "United States", "employment_type": "full_time"}
+    assert d.text == feed.describe(x)
+    assert feed.detail(x.model_copy(update={"location": d.location})).location == ""
+    assert feed.BOARD.detail is feed.detail
+
+
+def test_detail_remote_is_not_a_country(feed_http):
+    # As on Intuit's "Bilingual Seasonal TurboTax Community Tax Expert": three places, one of them "Remote"
+    feed_http[FIRST_JOB] = _page(
+        jobLocation=[_at("Arizona", "AZ", "USA"), _at("", "", "United States"), _at("", "", "Remote")],
+        jobLocationType="TELECOMMUTE",
+        applicantLocationRequirements={"@type": "Country", "name": "USA"},
+    )
+    d = feed.detail(Listing(company="Intuit", title="x", url=FIRST_JOB, location="Arizona City"))
+    assert d.hints == {"country": "United States", "remote": "yes"}
+    assert d.location == "Arizona, AZ, USA; United States; Remote"
+
+
+@pytest.mark.parametrize(
+    "posting,country",
+    [
+        ({"jobLocation": [_at("New York", "NY", "US")]}, "United States"),  # Citi
+        ({"jobLocation": [_at("Kowloon", "KKC", "HK")]}, "HK"),  # Citi
+        ({"jobLocation": [_at("Toronto", "ON", "Canada"), _at("New York", "NY", "US")]}, "Canada, United States"),
+        ({"jobLocation": _at("Austin", "TX", {"@type": "Country", "name": "US"})}, "United States"),
+        ({"jobLocation": _at("Seoul", "", "Korea, Republic of")}, "Republic of Korea"),
+        ({"jobLocation": _at("", "", "Remote")}, None),
+        (
+            {
+                "jobLocation": _at("", "", "Remote"),
+                "applicantLocationRequirements": [
+                    {"@type": "State", "name": "Texas"},
+                    {"@type": "Country", "name": "USA"},
+                ],
+            },
+            "United States",
+        ),
+        ({"jobLocation": "Austin"}, None),
+        ({}, None),
+    ],
+)
+def test_detail_countries(feed_http, posting, country):
+    feed_http[FIRST_JOB] = _page(title="SWE", **posting)
+    assert feed.detail(Listing(company="x", title="x", url=FIRST_JOB)).hints.get("country") == country
+
+
+def test_detail_long_place_lists_stop_at_a_whole_place(feed_http):
+    feed_http[FIRST_JOB] = _page(jobLocation=[_at(f"City {i}", "Texas", "US") for i in range(60)])
+    location = feed.detail(Listing(company="x", title="x", url=FIRST_JOB)).location
+    assert 450 < len(location) <= 500 and location.endswith(", Texas, US")
 
 
 def test_describe_flags_hidden_text(feed_http):

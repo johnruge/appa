@@ -19,6 +19,7 @@ from __future__ import annotations
 import importlib
 import logging
 import pkgutil
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -80,8 +81,8 @@ class Listing(BaseModel):
     @field_validator("company", "title", "location")
     @classmethod
     def _one_line(cls, v: str) -> str:
-        """Collapse whitespace so names and titles compare cleanly."""
-        return " ".join(v.split())
+        """Collapse whitespace so names and titles compare cleanly, without characters Postgres refuses."""
+        return " ".join(re.sub("[\x00\ud800-\udfff]", " ", v).split())
 
     @field_validator("hints")
     @classmethod
@@ -126,6 +127,16 @@ class FeedOptions:
 
 
 @dataclass(frozen=True)
+class Detail:
+    """What a posting's own page says: its text, and the facts stated beside it. Many boards list only a short
+    location ("2 Locations", "Rhode Island Hospital") and give the country on the posting's page."""
+
+    text: str = ""
+    hints: dict[str, str] = field(default_factory=dict)  # HINT_KEYS the page states, e.g. "country"
+    location: str = ""  # every place the page lists, "; " between them; "" when it adds nothing to the list's
+
+
+@dataclass(frozen=True)
 class ListFeed:
     """A source of many companies' postings."""
 
@@ -148,6 +159,7 @@ class BoardFeed:
     fetch: Callable[[str, FeedOptions], list[Listing]]  # slug -> that board's open postings
     board_of: Callable[[str], str | None]  # any link -> this ATS's board slug, or None
     describe: Callable[[Listing], str] | None = None  # full posting text, when fetch() doesn't include it
+    detail: Callable[[Listing], Detail] | None = None  # the text plus the page's own facts, in describe()'s request
     example: str = ""  # an example slug, for docs and live checks
     terms: str = ""
     hosts: tuple[str, ...] = field(default_factory=tuple)  # hosts it calls, for politeness pacing

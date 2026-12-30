@@ -8,6 +8,8 @@ The rules (docs/board-spec.md, "Dropped, reposted and closed"):
   List sources' dates never count. `posted_at` (boards only) is never after `first_seen_at`.
 - A job whose source gives a posted date older than `Settings.max_age` (90 days) is skipped: never saved,
   and an existing copy gets no sighting, so complete reads close it. Jobs with no date are kept.
+- A listing that isn't a U.S. job for people starting out is never saved (appa/poller/scoping.py), and a saved
+  job that turns out not to be one is deleted.
 - A new job with the same company, title and location as one closed in the last 30 days is a repost.
 - A complete read (a board that answered every request, under its row cap) that lacks a job marks it
   missing; missing from 2 complete reads at least 24 h apart closes it. A read with under half the last
@@ -26,7 +28,7 @@ from psycopg.types.json import Jsonb
 
 from appa.core import normalize
 from appa.feeds import Listing
-from appa.poller import publish, sources, tagging
+from appa.poller import publish, scoping, sources, tagging
 from appa.poller.config import Settings
 
 DROP_WINDOW = timedelta(days=3)
@@ -77,11 +79,16 @@ def _dedupe(listings: list[Listing]) -> list[Listing]:
     return [out[k] for k in sorted(out)]
 
 
-def _insert(conn: Connection, source: dict, x: Listing, now: datetime, backfill: bool) -> int | None:
-    """Insert a job first seen now; returns its id, or None if another process inserted it first."""
+def _insert(
+    conn: Connection, source: dict, x: Listing, now: datetime, backfill: bool, passed: scoping.Passed | None
+) -> int | None:
+    """Insert a job first seen now; returns its id, or None if another process inserted it first. A job that was
+    left out before (`passed`) isn't new: it takes the board's date, or the day it was first left out."""
     is_board = source["kind"] == "board"
     posted = posted_time(x.posted_at, now) if is_board else None
-    if backfill:
+    if passed:
+        dropped = posted or min(passed.first_seen_at, now)
+    elif backfill:
         dropped = posted  # the board's own date for jobs already up; None when it gives none
     elif posted is not None and posted >= now - DROP_WINDOW:
         dropped = posted
@@ -123,8 +130,10 @@ def _update(conn: Connection, source: dict, x: Listing, job: dict, now: datetime
     if is_board:
         if job["posted_at"] is None and x.posted_at:
             fields["posted_at"] = min(posted_time(x.posted_at, now), job["first_seen_at"])
-        if (x.title, x.location) != (job["title"], job["location"]):  # the employer's own wording wins
-            fields.update(title=x.title, title_norm=normalize.search_text(x.title), location=x.location)
+        # The employer's own wording wins; "2 Locations" doesn't replace the places the job's page named.
+        location = job["location"] if tagging.COUNT_ONLY.match(x.location) and job["location"] else x.location
+        if (x.title, location) != (job["title"], job["location"]):
+            fields.update(title=x.title, title_norm=normalize.search_text(x.title), location=location)
         if x.ats_job_id and not job["ats_job_id"]:
             fields["ats_job_id"] = x.ats_job_id
     board = source["name"] if is_board else None
@@ -147,15 +156,28 @@ def _set(conn: Connection, job_id: int, fields: dict[str, object]) -> None:
     )
 
 
-def save_job(conn: Connection, source: dict, x: Listing, now: datetime, backfill: bool) -> tuple[int, bool]:
-    """Save one listing as a job plus this source's sighting of it; returns (job id, whether it is new)."""
+def save_job(
+    conn: Connection,
+    source: dict,
+    x: Listing,
+    now: datetime,
+    backfill: bool,
+    settings: Settings,
+    passed: scoping.Passed | None = None,
+) -> tuple[int | None, bool]:
+    """Save one listing as a job plus this source's sighting of it; returns (job id, whether it is new). The id is
+    None when the job isn't one appa keeps."""
     job = conn.execute(
         "SELECT id, url, title, location, posted_at, first_seen_at, ats_job_id FROM jobs WHERE key = %s FOR UPDATE",
         (x.key,),
     ).fetchone()
     inserted = retag = False
     if job is None:
-        job_id = _insert(conn, source, x, now, backfill)
+        if not scoping.fits(conn, source, x, now):
+            return None, False
+        if passed:
+            conn.execute("DELETE FROM passed_over WHERE key = %s", (x.key,))
+        job_id = _insert(conn, source, x, now, backfill, passed)
         if job_id is not None:
             inserted = True
         else:  # another poller inserted it a moment ago
@@ -173,22 +195,25 @@ def save_job(conn: Connection, source: dict, x: Listing, now: datetime, backfill
         retag = retag or old is None or (old["hints"] or {}) != (x.hints or {})  # new or changed labels
     conn.execute(
         """
-        INSERT INTO job_sightings (job_id, source_id, url, hints, first_seen_at, last_seen_at)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        INSERT INTO job_sightings (job_id, source_id, url, hints, digest, first_seen_at, last_seen_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (job_id, source_id) DO UPDATE SET url = EXCLUDED.url, hints = EXCLUDED.hints,
-          last_seen_at = EXCLUDED.last_seen_at
+          digest = EXCLUDED.digest, last_seen_at = EXCLUDED.last_seen_at
         """,
-        (job_id, source["id"], x.url, Jsonb(x.hints), now, now),
+        (job_id, source["id"], x.url, Jsonb(x.hints), scoping.digest(x), now, now),
     )
     changed = tagging.save_text(conn, job_id, tagging.visible_text(x.description), now)
     if inserted or changed or retag:
         tagging.tag_safely(conn, job_id)
+        if not scoping.settle(conn, job_id, now, settings.describe_tries):
+            return None, False
     refresh_public(conn, job_id)
     return job_id, inserted
 
 
 def refresh_public(conn: Connection, job_id: int) -> bool:
-    """Recompute whether the job may be shown (publish.py) and store it; returns the answer."""
+    """Recompute whether the job may be shown (publish.py), and isn't held back until its country is known, and
+    store it; returns the answer."""
     rows = conn.execute(
         """
         SELECT s.public_use, s.kind, s.name, js.url FROM job_sightings js JOIN sources s ON s.id = js.source_id
@@ -196,10 +221,13 @@ def refresh_public(conn: Connection, job_id: int) -> bool:
         """,
         (job_id,),
     ).fetchall()
-    job = conn.execute("SELECT url FROM jobs WHERE id = %s", (job_id,)).fetchone()
+    job = conn.execute("SELECT url, country_check FROM jobs WHERE id = %s", (job_id,)).fetchone()
+    if not job:
+        return False
     sightings = [(r["public_use"], r["url"], r["name"] if r["kind"] == "board" else None) for r in rows]
     public = (
-        publish.showable(sightings)
+        job["country_check"] != "hold"
+        and publish.showable(sightings)
         and not publish.is_aggregator(job["url"])
         and not publish.internal_workday(job["url"])
     )
@@ -246,10 +274,12 @@ def save_read(
     rows = _dedupe(listings)
     # `seen` counts every row the source listed, old ones too: the low-read check compares board sizes.
     out = Saved(seen=len(rows), backfill=is_backfill(source, now))
+    scoping.count_board(conn, source, rows)
+    skip, again = scoping.known(conn, source, rows, now)
     for x in rows:
-        if too_old(x, now, settings):
+        if x.key in skip or too_old(x, now, settings):
             continue
-        _, inserted = save_job(conn, source, x, now, out.backfill)
+        _, inserted = save_job(conn, source, x, now, out.backfill, settings, again.get(x.key))
         out.new += inserted
     last, low_reads = source["last_count"], 0
     if last and out.seen < last / 2 and source["complete"] and not complete:

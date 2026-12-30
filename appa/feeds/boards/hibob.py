@@ -4,9 +4,11 @@ GET https://{slug}.careers.hibob.com/api/job-ad with the header `companyidentifi
 sends it; without it the API answers 401) returns the whole board in one response, no paging:
 {"filterGroups": {...}, "jobAdDetails": [...]}. Each job ad has an id (uuid), title, department, employmentType,
 site, country, workspaceType (Remote/Hybrid/On site), publishedAt, optional pay-transparency fields, and its
-text as HTML in description/responsibilities/requirements/benefits. GET /api/career-site (same header) gives
-the board's companyName. The human posting is https://{slug}.careers.hibob.com/jobs/{id}. No key; the careers
-host has no robots.txt (every path serves the SPA).
+text as HTML in description/responsibilities/requirements/benefits. postingLocations, when set, is where the ad
+itself is for ([{name, city, region, country}]) and wins over site/country, which are the internal job's: an ad for
+"Fort Worth, Texas" can carry site "Vancouver, British Columbia" and country "Canada". GET /api/career-site (same
+header) gives the board's companyName. The human posting is https://{slug}.careers.hibob.com/jobs/{id}.
+No key; the careers host has no robots.txt (every path serves the SPA).
 """
 
 from __future__ import annotations
@@ -112,12 +114,25 @@ def _salary(j: dict) -> str:
     return f"{rng} {cur}".strip() + (f"/{per}" if per else "")
 
 
-def _location(j: dict) -> str:
-    """'Atlanta, United States' from the site and country (one of them when they repeat)."""
-    site, country = str(j.get("site") or "").strip(), str(j.get("country") or "").strip()
-    if not site or country.lower() in site.lower():
-        return site or country
-    return f"{site}, {country}" if country else site
+def _place(name, region, country) -> str:
+    """'Toronto, Ontario, Canada' from a site's name, region and country (parts the name already says are left out)."""
+    out = str(name or "").strip()
+    for part in (str(region or "").strip() if "," not in out else "", str(country or "").strip()):
+        if part and part.lower() not in re.split(r"\s*[,()/|]\s*|\s+-\s+", out.lower()):
+            out = f"{out}, {part}" if out else part
+    return out
+
+
+def _places(j: dict) -> tuple[list[str], list[str]]:
+    """(places, countries) the ad is for: its posting locations, else the job's site and country (never the job's
+    country for a posting location that states none: the two can differ)."""
+    rows = j.get("postingLocations") if isinstance(j.get("postingLocations"), list) else []
+    rows = [p for p in rows if isinstance(p, dict) and (p.get("name") or p.get("city") or p.get("country"))]
+    places = [_place(p.get("name") or p.get("city"), p.get("region"), p.get("country")) for p in rows]
+    countries = [str(p["country"]).strip() for p in rows if p.get("country")]
+    if not places:
+        places, countries = [_place(j.get("site"), "", j.get("country"))], [str(j.get("country") or "").strip()]
+    return list(dict.fromkeys(p for p in places if p)), list(dict.fromkeys(c for c in countries if c))
 
 
 def _listing(j: dict, slug: str, company: str) -> Listing:
@@ -127,9 +142,10 @@ def _listing(j: dict, slug: str, company: str) -> Listing:
         raise ValueError(f"bad hibob job id: {job_id!r}")
     kind = str(j.get("workspaceTypeId") or j.get("workspaceType") or "").strip().lower()
     etype = str(j.get("employmentType") or "").strip()
+    places, countries = _places(j)
     hints = {
         "remote": _REMOTE.get(kind, ""),
-        "country": str(j.get("country") or ""),
+        "country": ", ".join(countries),
         "category": str(j.get("department") or ""),
         "salary": _salary(j),
         "employment_type": _TYPES.get(etype.lower(), etype),
@@ -138,7 +154,7 @@ def _listing(j: dict, slug: str, company: str) -> Listing:
         company=company,
         title=str(j.get("title") or ""),
         url=f"{base_url(slug)}/jobs/{quote(job_id, safe='')}",
-        location=_location(j)[:500],
+        location="; ".join(places)[:500],
         posted_at=_day(j.get("publishedAt")),
         description=_text(j),
         ats="hibob",

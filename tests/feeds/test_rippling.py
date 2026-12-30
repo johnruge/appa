@@ -41,11 +41,11 @@ def test_reads_board_and_merges_locations(feed_http, load_fixture):
     assert (bo.company, bo.title, bo.ats) == ("Rippling", "Business Operations Manager", "rippling")
     assert bo.url == "https://ats.rippling.com/rippling/jobs/84d388b6-7656-434c-8862-0312eb6b97ac"
     assert bo.location == "San Francisco, CA; New York, NY"  # two rows merged into one job
-    assert bo.hints == {"remote": "no", "country": "United States", "category": "Bizops"}
+    assert bo.hints == {"remote": "no", "country": "US", "category": "Bizops"}
     assert bo.description == "" and bo.posted_at is None
     hr = [x for x in out if x.title.startswith("HR Consultant")][0]
     assert hr.location == "London, United Kingdom; Dublin, Ireland"
-    assert hr.hints["country"] == "United Kingdom, Ireland"
+    assert hr.hints["country"] == "GB, IE"
     assert all(x.url.startswith("https://ats.rippling.com/rippling/jobs/") and "/api/" not in x.url for x in out)
 
 

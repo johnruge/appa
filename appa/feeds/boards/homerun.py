@@ -14,20 +14,27 @@ long-running open roles survive appa's age filters; the feed only lists publishe
 Each career page https://{slug}.homerun.co/ advertises its feed with <link rel="alternate"
 type="application/atom+xml" href="https://feed.homerun.co/{feed_slug}">. The feed slug has matched the
 subdomain on every board checked (jobs, moneybird), so fetch() only requests the feed (one request).
+
+The feed's location is the employer's own words ("Enschede of deels vanuit huis") with no country. The posting page's
+JobPosting JSON-LD has the address with a country code ("NL"), so detail() reads that page. It marks partly remote
+jobs TELECOMMUTE too, so no remote hint is taken from it.
 robots.txt on the career sites is empty apart from the sitemap.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from urllib.parse import quote, urlparse
 
 import defusedxml.ElementTree as ET
+from bs4 import BeautifulSoup
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
-from appa.sources.http import get_bytes
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
+from appa.sources.http import get_bytes, get_text
 from appa.sources.text import html_to_text, mark_hidden
+from appa.tags import world
 
 log = logging.getLogger(__name__)
 
@@ -158,6 +165,47 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
+def _posting(page: str) -> dict:
+    """The page's schema.org JobPosting JSON-LD as a dict, or {}."""
+    for tag in BeautifulSoup(page, "html.parser").find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(tag.string or "", strict=False)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("@type") == "JobPosting":
+            return data
+    return {}
+
+
+def _rows(v) -> list[dict]:
+    """A JSON-LD value that may be one object or a list of them, as a list."""
+    return [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict)]
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting page's text, country codes (the job's address, and where remote applicants may live) and places,
+    from its JobPosting JSON-LD (one request)."""
+    posting = _posting(get_text(listing.url)[0])
+    text, hidden = html_to_text(str(posting.get("description") or ""))
+    addresses = [a for loc in _rows(posting.get("jobLocation")) for a in _rows(loc.get("address"))]
+    countries = [str(a.get("addressCountry") or "").strip() for a in addresses]
+    countries += [str(r.get("name") or "").strip() for r in _rows(posting.get("applicantLocationRequirements"))]
+    named: dict[str, str] = {}
+    for c in countries:
+        if c:
+            named.setdefault(world.COUNTRIES.get(c.lower(), c), c)  # "NL" and "Netherlands" are one country
+    country = ", ".join(named.values())
+    places = [
+        ", ".join(x for x in (str(a.get(k) or "").strip() for k in ("addressLocality", "addressRegion")) if x)
+        for a in addresses
+    ]
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC],
+        hints={"country": country} if country else {},
+        location="; ".join(dict.fromkeys(p for p in places if p))[:500],
+    )
+
+
 def board_of(url: str) -> str | None:
     """The slug of a {slug}.homerun.co or feed.homerun.co/{slug} link, or None (custom career domains aren't
     recognised)."""
@@ -188,6 +236,7 @@ BOARD = register_board(
         ats="homerun",
         fetch=fetch,
         board_of=board_of,
+        detail=detail,
         example="moneybird",
         public_use="allowed",
         terms="Public use: allowed, "

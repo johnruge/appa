@@ -51,6 +51,15 @@ def test_reads_jobs_with_hints(feed_http, load_fixture):
     assert all("/api" not in x.url and "manatal.com" not in x.url for x in out)
 
 
+def test_address_used_when_the_place_is_empty(feed_http, load_fixture):
+    row = json.loads(load_fixture("manatal.json"))["results"][0]
+    row |= {"country": "", "state": "", "city": "", "location_display": "", "address": "Bangkok, Thailand"}  # real job
+    feed_http[SETTINGS] = {"name": "M"}
+    feed_http[JOBS] = _page([row])
+    [x] = feed.fetch("manatal")
+    assert x.location == "Bangkok, Thailand" and "country" not in x.hints
+
+
 def test_company_falls_back_to_slug(feed_http, load_fixture):
     feed_http[SETTINGS] = httpx.Response(500)
     feed_http[JOBS] = _page(json.loads(load_fixture("manatal.json"))["results"][:1])

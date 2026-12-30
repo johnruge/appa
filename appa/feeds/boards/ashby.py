@@ -4,8 +4,11 @@ GET https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=tru
 What a Listing gets from that one response:
 - posted_at from `publishedAt`;
 - the description from `descriptionPlain` (hidden text in `descriptionHtml` flagged);
+- the location from the main and secondary places, completed from each one's postal address;
 - hints: employment_type from `employmentType`, remote from `workplaceType` (else `isRemote`), salary
-  from the compensation summary, country from the postal address, category from the department.
+  from the compensation summary, country from every place's postal address, category from the department.
+
+The API can't filter by country.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from appa.core.ats_urls import parse_url
 from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
 from appa.sources.http import get_json
 from appa.sources.text import html_to_text, mark_hidden
+from appa.tags import place
 
 API = "https://api.ashbyhq.com/posting-api/job-board/"
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
@@ -47,33 +51,64 @@ def _day(stamp) -> date | None:
         return None
 
 
+def _places(j: dict) -> list[tuple[str, str, str, str]]:
+    """The job's main place, then any secondary ones: (label, city, region, country) of each, "" when unset."""
+    out = []
+    for x in (j, *(j["secondaryLocations"] if isinstance(j.get("secondaryLocations"), list) else [])):
+        if not isinstance(x, dict):
+            continue
+        address = x.get("address") if isinstance(x.get("address"), dict) else {}
+        postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else {}
+        values = (x.get("location"), *(postal.get(k) for k in ("addressLocality", "addressRegion", "addressCountry")))
+        out.append(tuple(" ".join(str(v or "").split()) for v in values))
+    return out
+
+
+def _country(j: dict) -> str:
+    """Every country the job's addresses name, once each ("USA" and "United States" are the same one). The US
+    comes first, so a long list that gets cut can't lose it."""
+    named: dict[str, str] = {}
+    for *_, country in _places(j):
+        if country:
+            named.setdefault(place.COUNTRIES.get(country.lower(), country.lower()), country)
+    return ", ".join(named[code] for code in sorted(named, key=lambda c: c != "US"))
+
+
 def _hints(j: dict) -> dict[str, str]:
     """The facts Ashby states about a job, under HINT_KEYS names."""
     kind = _TYPES.get(str(j.get("employmentType") or "").lower(), "")
-    place = _WORKPLACE.get(str(j.get("workplaceType") or "").lower().replace("-", ""), "")
-    if not place and j.get("isRemote") is True:
-        place = "yes"
+    remote = _WORKPLACE.get(str(j.get("workplaceType") or "").lower().replace("-", ""), "")
+    if not remote and j.get("isRemote") is True:
+        remote = "yes"
     comp = j.get("compensation") if isinstance(j.get("compensation"), dict) else {}
     salary = str(comp.get("scrapeableCompensationSalarySummary") or comp.get("compensationTierSummary") or "")
-    address = j.get("address") if isinstance(j.get("address"), dict) else {}
-    postal = address.get("postalAddress") if isinstance(address.get("postalAddress"), dict) else {}
     return {
         "employment_type": kind,
         "level": "intern" if kind == "internship" else "",
-        "remote": place,
+        "remote": remote,
         "salary": salary[:200],
-        "country": str(postal.get("addressCountry") or ""),
+        "country": _country(j),
         "category": str(j.get("department") or j.get("team") or ""),
     }
 
 
+def _named(label: str, city: str, region: str, country: str) -> str:
+    """One place as text: the employer's label. A bare city ("Cambridge") gets the region and country of its address
+    unless its name alone says as much ("San Francisco"): a job's text shouldn't change for nothing. A label that
+    doesn't say which country it's in ("Remote", "London Office") gets the country, unless it names an area ("Remote -
+    Europe"). The address's city is left out otherwise: a "Remote US" job often has the head office's."""
+    if not label or label.lower() == city.lower():
+        full = ", ".join(dict.fromkeys(x for x in (city, region, country) if x))
+        return label if label and place.places(label, country) == place.places(full, country) else full
+    if not country or place.AREA_WORDS.search(label) or re.search(rf"\b{re.escape(country)}\b", label, re.I):
+        return label
+    return label if place.places(label, "") else f"{label}, {country}"
+
+
 def _location(j: dict) -> str:
-    """The job's main location followed by any secondary ones."""
-    places = [str(j.get("location") or "")]
-    for s in j.get("secondaryLocations") or []:
-        if isinstance(s, dict) and s.get("location"):
-            places.append(str(s["location"]))
-    return "; ".join(dict.fromkeys(p for p in places if p))[:500]
+    """The job's main place followed by any secondary ones (whole places only, when the list is very long)."""
+    text = "; ".join(dict.fromkeys(x for p in _places(j) if (x := _named(*p))))
+    return text if len(text) <= 500 else text[:500].rsplit("; ", 1)[0]
 
 
 def _listing(j: dict, slug: str) -> Listing | None:

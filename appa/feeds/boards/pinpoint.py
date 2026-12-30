@@ -6,6 +6,10 @@ skills and benefits HTML, compensation (only when the employer shows it), employ
 location and department. Pinpoint documents this endpoint for listing a company's jobs on other sites
 (developers.pinpointhq.com, "Job Postings JSON Endpoint"). The feed has no company name or posting date,
 so the slug stands in for the company and posted_at stays empty. An unknown slug is a 404 HTML page.
+
+The feed's location has a name, city, province, street and postal code but no country ("Mojave", "California").
+The posting's page states it: its schema.org JobPosting has "addressCountry": "US" and the country's full name
+under applicantLocationRequirements, so detail() reads that page.
 """
 
 from __future__ import annotations
@@ -15,8 +19,8 @@ import logging
 import re
 from urllib.parse import quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
-from appa.sources.http import get_json
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
+from appa.sources.http import get_json, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
 log = logging.getLogger(__name__)
@@ -45,6 +49,7 @@ _NOT_BOARDS = {
     "pinpoint-demo",
 }
 _REMOTE = {"remote": "yes", "hybrid": "hybrid", "onsite": "no"}
+_LD = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.S | re.I)
 _SECTIONS = (
     ("description", ""),
     ("key_responsibilities", "Key Responsibilities"),
@@ -159,6 +164,49 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
+def _job_posting(page: str) -> dict:
+    """The schema.org JobPosting block of a posting's page ({} when it has none)."""
+    for m in _LD.finditer(page):
+        try:
+            d = json.loads(m.group(1), strict=False)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("@type") == "JobPosting":
+            return d
+    return {}
+
+
+def _country(p: dict) -> tuple[str, str]:
+    """(country code, country name) of the posting: the address's code and the name stated for applicants."""
+    place = p.get("jobLocation") if isinstance(p.get("jobLocation"), dict) else {}
+    address = place.get("address") if isinstance(place.get("address"), dict) else {}
+    where = p.get("applicantLocationRequirements")
+    where = where if isinstance(where, dict) and where.get("@type") == "Country" else {}
+    code = address.get("addressCountry")
+    code = code.get("name") if isinstance(code, dict) else code
+    return str(code or "").strip(), str(where.get("name") or "").strip()
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting's text and country from its page (one request). The list has everything else, so the location
+    is the list's own with the country after it."""
+    slug, path = board_of(listing.url), urlparse(listing.url.strip()).path
+    m = _UUID.search(path)
+    if not slug or not m:
+        raise ValueError(f"not a pinpoint posting link: {listing.url[:200]!r}")
+    page, _ = get_text(f"https://{quote(slug, safe='')}.pinpointhq.com{quote(path[: m.end(1)])}")
+    posting = _job_posting(page)
+    text, hidden = html_to_text(str(posting.get("description") or ""))
+    code, name = _country(posting)
+    here = listing.location
+    known = not name or name.lower() in here.lower()
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC],
+        hints={"country": code or name.replace(",", "")} if code or name else {},
+        location="" if known else f"{here}, {name}" if here else name,
+    )
+
+
 def board_of(url: str) -> str | None:
     """The board slug of a {slug}.pinpointhq.com link, or None (custom career domains aren't recognised)."""
     try:
@@ -181,12 +229,13 @@ BOARD = register_board(
         ats="pinpoint",
         fetch=fetch,
         board_of=board_of,
+        detail=detail,
         example="coforma",
         public_use="allowed",
         terms="Public use: allowed, "
         "an employer's own board on its ATS: show facts and link to the employer's posting. "
         "Public postings.json feed (no key), documented by Pinpoint for listing a company's jobs elsewhere; "
-        "one request per board. robots.txt disallows only /mydata, /admin and /companies.",
+        "one request per board, one per detail(). robots.txt disallows only /mydata, /admin and /companies.",
         hosts=("pinpointhq.com",),
     )
 )

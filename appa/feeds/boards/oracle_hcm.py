@@ -6,9 +6,12 @@ login needed to view.
 A board slug is "pod:region:site" (e.g. eeho:us2:CX_45001); region is empty for hosts without one
 (jpmc.fa.oraclecloud.com -> jpmc::CX_1001). Links may name the site by an alias ("jobsearch"); fetch reads the
 site's page once to find its CX number. appa runs one search per opts.queries, newest first, and with
-opts.us_only applies the board's own "United States" location facet. Search rows carry no description:
-describe() reads one posting from the details endpoint. Applying needs a candidate account, so appa hands
-those back to the owner; discovery is still worth it.
+opts.us_only applies the board's own "United States" location facet. The facet matches every place a job is in
+(a job in Tel Aviv and Burnaby is returned for Canada), so a job in the U.S. and elsewhere is kept. The API names
+only a board's top places, so a board with few U.S. jobs may not list it: that board is read without the facet.
+Each row states the ISO country code of its main place and of every other place. Rows carry no description:
+detail() reads one posting's text, places and countries from the details endpoint. Applying needs a candidate
+account, so appa hands those back to the owner; discovery is still worth it.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import time
 from datetime import date
 from urllib.parse import quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_json, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -26,6 +29,7 @@ PAGE = 50
 MAX_PAGES = 40  # per query
 PAUSE = 0.5  # seconds between requests
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 HEADERS = {"Accept": "application/json"}
 API = "/hcmRestApi/resources/latest"
 DESC_FIELDS = (
@@ -152,10 +156,27 @@ def _posted(text: str) -> date | None:
         return None
 
 
+def _seconds(row: dict) -> list[dict]:
+    """The posting's places after its main one."""
+    got = row.get("secondaryLocations")
+    return [s for s in got if isinstance(s, dict)] if isinstance(got, list) else []
+
+
+def _location(row: dict) -> str:
+    """Every place the posting is in, the main one first, "; " between them (cut after a whole place)."""
+    out, seconds = "", [s.get("Name") for s in _seconds(row)]
+    for x in dict.fromkeys(str(x) for x in [row.get("PrimaryLocation"), *seconds] if x):
+        joined = f"{out}; {x}" if out else x
+        if len(joined) > MAX_LOCATION:
+            break
+        out = joined
+    return out
+
+
 def _hints(row: dict) -> dict[str, str]:
-    """Facts the row states: countries, workplace type, schedule, job family."""
-    seconds = [s for s in row.get("secondaryLocations") or [] if isinstance(s, dict)]
-    countries = [str(c) for c in [row.get("PrimaryLocationCountry"), *(s.get("CountryCode") for s in seconds)] if c]
+    """Facts a search row or a details record states: countries, workplace type, schedule, job family."""
+    codes = [row.get("PrimaryLocationCountry"), *(s.get("CountryCode") for s in _seconds(row))]
+    countries = [str(c) for c in codes if c]
     schedule = str(row.get("JobSchedule") or "").strip().lower()
     return {
         "country": ", ".join(dict.fromkeys(countries)),
@@ -172,15 +193,13 @@ def _listing(row: dict, pod: str, region: str, site: str, site_no: str) -> Listi
     job_id, title = str(row.get("Id") or ""), str(row.get("Title") or "")
     if not (_ID.match(job_id) and title.strip()):
         return None
-    seconds = [str(s.get("Name")) for s in row.get("secondaryLocations") or [] if isinstance(s, dict) and s.get("Name")]
-    location = "; ".join(x for x in dict.fromkeys([str(row.get("PrimaryLocation") or ""), *seconds]) if x)
     url = f"{_base(pod, region)}/hcmUI/CandidateExperience/en/sites/{quote(site, safe='')}/job/{quote(job_id, safe='')}"
     try:
         return Listing(
             company=_company(pod),
             title=title,
             url=url,
-            location=location[:500],
+            location=_location(row),
             posted_at=_posted(row.get("PostedDate")),
             ats="oracle_hcm",
             ats_job_id=job_id,
@@ -235,8 +254,8 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out[: opts.max_results]
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text, from the details endpoint (one request)."""
+def detail(listing: Listing) -> Detail:
+    """The posting's text, places, countries and schedule, from the details endpoint (one request)."""
     got = _parts(listing.url)
     if not got or len(got[3]) < 2 or got[3][0] != "job" or not _ID.match(got[3][1]):
         raise ValueError("not an Oracle Candidate Experience posting link")
@@ -257,7 +276,17 @@ def describe(listing: Listing) -> str:
             text, h = html_to_text(raw)
             texts.append(text)
             hidden += h
-    return mark_hidden("\n\n".join(t for t in texts if t), hidden)[:MAX_DESC]
+    place = _location(info)
+    return Detail(
+        text=mark_hidden("\n\n".join(t for t in texts if t), hidden)[:MAX_DESC],
+        hints={k: v for k, v in _hints(info).items() if v},
+        location="" if place == listing.location else place,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text (see detail)."""
+    return detail(listing).text
 
 
 BOARD = register_board(
@@ -266,6 +295,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="eeho:us2:CX_45001",
         public_use="allowed",
         terms="Public use: allowed, "

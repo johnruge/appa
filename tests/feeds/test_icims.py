@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import httpx
@@ -56,6 +57,38 @@ def test_describe_reads_json_ld(feed_http, load_fixture):
     assert "Basic Qualifications" in text and "<p>" not in text and "&nbsp;" not in text
     with pytest.raises(ValueError):
         feed.describe(Listing(company="x", title="y", url="https://evil.com/jobs/1/x/job"))
+
+
+def test_detail_states_country_and_places(feed_http, load_fixture):
+    feed_http[f"{HOST}/jobs/75637/job"] = load_fixture("icims_job.html")
+    x = Listing(company="GDMS", title="software engineer intern", url=f"{HOST}/jobs/75637/software-engineer-intern/job")
+    d = feed.detail(x)
+    assert d.hints == {"country": "US"} and d.location == "Pittsburgh, PA, US" and d.text == feed.describe(x)
+    assert feed.BOARD.detail is feed.detail
+
+
+def test_detail_reads_every_address(feed_http):
+    address = [
+        {"addressLocality": "Austin", "addressRegion": "TX", "addressCountry": "US"},
+        {"addressLocality": "Toronto", "addressRegion": "ON", "addressCountry": {"@type": "Country", "name": "CA"}},
+        {"addressLocality": "UNAVAILABLE", "addressRegion": "UNAVAILABLE", "addressCountry": "UNAVAILABLE"},
+    ]
+    job = {
+        "@type": "JobPosting",
+        "description": "<p>Build.</p>",
+        "employmentType": "FULL_TIME",
+        "jobLocationType": "TELECOMMUTE",
+        "jobLocation": [{"@type": "Place", "address": a} for a in address],
+    }
+    url = f"{HOST}/jobs/1/swe/job"
+    feed_http[f"{HOST}/jobs/1/job"] = f'<script type="application/ld+json">{json.dumps(job)}</script>'
+    d = feed.detail(Listing(company="x", title="SWE", url=url))
+    assert d.hints == {"country": "US, CA", "remote": "yes", "employment_type": "full_time"}
+    assert d.location == "Austin, TX, US; Toronto, ON, CA"
+    job["jobLocation"] = job["jobLocation"][2:]
+    feed_http[f"{HOST}/jobs/1/job"] = f'<script type="application/ld+json">{json.dumps(job)}</script>'
+    d = feed.detail(Listing(company="x", title="SWE", url=url))
+    assert "country" not in d.hints and d.location == ""  # the page doesn't say
 
 
 def test_describe_flags_hidden_text(feed_http):

@@ -45,11 +45,10 @@ def test_jobs_lists_live_public_jobs_newest_first(site):
 
 def test_jobs_filters(site):
     assert names(site, ok(site, "/api/jobs", level="new_grad")["jobs"]) == ["ng"]
-    assert set(names(site, ok(site, "/api/jobs", level="new_grad,senior")["jobs"])) == {"ng", "senior"}
+    assert set(names(site, ok(site, "/api/jobs", level="new_grad,mixed")["jobs"])) == {"ng", "senior"}
     assert names(site, ok(site, "/api/jobs", sponsorship="yes", workplace="remote")["jobs"]) == ["swe"]
     assert names(site, ok(site, "/api/jobs", region="ny")["jobs"]) == ["ng"]
     assert names(site, ok(site, "/api/jobs", place="US-NY/New York")["jobs"]) == ["ng"]
-    assert set(names(site, ok(site, "/api/jobs", country="US")["jobs"])) == {"swe", "ng"}
     assert names(site, ok(site, "/api/jobs", family="data_ml")["jobs"]) == ["ng"]
     page = ok(site, "/api/jobs", window="1d", q="senior software")
     assert names(site, [j for j in page["jobs"] if not j["close_match"]]) == ["senior"]
@@ -97,9 +96,12 @@ def test_jobs_pages_follow_the_cursor_without_gaps_or_repeats(site):
         ({"page": "201"}, "page must be between 1 and 200"),
         ({"page": "two"}, "page must be a whole number"),
         ({"page": "2", "cursor": "fDc"}, "use page or cursor, not both"),
-        ({"country": "USA"}, "country must be a two-letter code"),
-        ({"place": "new york"}, "place must be a country"),
-        ({"place": "US-NY/<script>"}, "place must be a country"),
+        ({"level": "senior"}, "level must be one of"),  # the board has none
+        ({"country": "US"}, "country is not a parameter here"),  # every job is in the U.S.
+        ({"region": "NYC"}, "region must be a two-letter code"),
+        ({"place": "new york"}, "place must be a U.S. state"),
+        ({"place": "GB/London"}, "place must be a U.S. state"),
+        ({"place": "US-NY/<script>"}, "place must be a U.S. state"),
         (
             {"place": ",".join(f"US-{s}" for s in ["NY", "CA", "TX", "WA", "MA", "IL", "CO", "GA", "FL", "PA", "OR"])},
             "place takes at most 10",
@@ -199,7 +201,7 @@ def test_facets_count_each_value_ignoring_its_own_filter(site):
     assert out["level"]["new_grad"] == 1
     assert out["level"]["entry"] == sum(1 for n in LIVE_PUBLIC if JOBS[n][1].get("level") == "entry")
     assert out["family"]["data_ml"] == 1 and out["family"]["software"] == 0  # other facets use the level filter
-    assert out["level"]["mixed"] == 0  # every known value is present
+    assert out["level"]["unconfirmed"] == 0  # every known value is present
 
 
 def test_facets_take_no_paging(site):
@@ -210,8 +212,7 @@ def test_facets_take_no_paging(site):
 def test_places_lists_live_places_with_their_job_counts(site):
     body = ok(site, "/api/places")
     got = {p["place"]: p["jobs"] for p in body["places"]}
-    assert got == {"US": 2, "US-NY": 1, "US-NY/New York": 1}
-    assert body["places"][0] == {"place": "US", "jobs": 2}  # most jobs first
+    assert got == {"US-NY": 1, "US-NY/New York": 1}  # states and cities only: every job is in the U.S.
     assert site.get("/api/places", params={"q": "x"}).status_code == 400
 
 
@@ -247,7 +248,7 @@ def test_etag_and_304(site):
     for sent in (strong, strong[:-1] + '-gzip"', f'"other", {tag}', "*"):
         assert site.get("/api/jobs", params={"level": "entry"}, headers={"If-None-Match": sent}).status_code == 304
     assert site.get("/api/jobs", params={"level": "entry"}, headers={"If-None-Match": '"nope"'}).status_code == 200
-    other = site.get("/api/jobs", params={"level": "senior"})
+    other = site.get("/api/jobs", params={"level": "mixed"})
     assert other.headers["etag"] != tag
     detail = site.get(f"/api/jobs/{site.ids['swe']}")
     assert detail.headers["cache-control"].startswith("public, max-age=60")

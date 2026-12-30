@@ -17,7 +17,7 @@ JOBS = {
             "places": ["US"]}),
     "ng": ("New Grad Data Analyst", {"level": "new_grad", "family": "data_ml", "country": "US", "region": "NY",
            "places": ["US", "US-NY", "US-NY/New York"]}),
-    "senior": ("Senior Software Engineer", {"level": "senior", "posted_at": NOW - timedelta(hours=30)}),
+    "senior": ("Senior Software Engineer", {"level": "mixed", "posted_at": NOW - timedelta(hours=30)}),
     "closed": ("Backend Engineer", {"level": "entry", "closed_at": NOW - timedelta(hours=1)}),
     "private": ("Secret Software Engineer", {"level": "entry", "public": False}),
     "old": ("Software Engineer", {"level": "entry", "dropped_at": None}),

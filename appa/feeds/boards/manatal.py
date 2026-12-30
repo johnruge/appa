@@ -81,7 +81,7 @@ def _listing(j: dict, slug: str, company: str) -> Listing:
     jid, h = str(j.get("id") or ""), str(j.get("hash") or "")
     if not jid.isdigit() or not _HASH.fullmatch(h):
         raise ValueError("job without a valid id/hash")
-    location = str(j.get("location_display") or "")
+    location = str(j.get("location_display") or j.get("address") or "").strip()  # some jobs fill in only the address
     if j.get("is_remote") is True and "remote" not in location.lower():
         location = f"Remote ({location})" if location else "Remote"
     return Listing(

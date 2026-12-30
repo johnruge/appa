@@ -1,11 +1,12 @@
-"""The public API's routes (all GET, JSON, no login). See docs/board-spec.md, "Interfaces".
+"""The public API's routes (JSON, no login; all GET but the last). See docs/board-spec.md, "Interfaces".
 
     /api/jobs        a page of jobs: {jobs, next_cursor, reading, total_estimate}
     /api/jobs/{id}   one job with its main points, evidence, dates, sources and when it was last checked
     /api/facets      counts per level, family, sponsorship, workplace and job type
-    /api/places      every place with live jobs (countries, U.S. states, cities) and its job count
+    /api/places      every U.S. state and city with live jobs, and its job count
     /api/stats       jobs live, new today, sources read in the last day, last read, and server counters
     /health          {"status": "ok"} when the database answers
+    POST /api/match  the jobs that fit a résumé, best first, under /api/jobs' filters (appa/web/matching.py)
 
 Every parameter is checked: an unknown, repeated or bad one is a 400 that says what to fix. Only
 facts and short quotes are served; the posting's whole text (job_text) is never read by this role or sent.
@@ -27,13 +28,13 @@ from psycopg import sql
 from appa.search import BadQuery, Query, facets, find
 from appa.search.engine import COLUMNS, TZ
 from appa.store import db
-from appa.web import replies
+from appa.web import matching, replies
 
 log = logging.getLogger("appa.web")
 
 FILTERS = (
-    "q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "country", "region",
-    "place", "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words",
+    "q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "region", "place",
+    "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words",
 )  # fmt: skip
 PAGING = ("cursor", "page", "limit")
 MAX_PARAMS = 30
@@ -98,7 +99,6 @@ def _build(params: dict[str, str]) -> Query:
         citizenship=params.get("citizenship"),
         clearance=params.get("clearance"),
         workplace=params.get("workplace"),
-        country=params.get("country"),
         region=params.get("region"),
         place=params.get("place"),
         job_type=params.get("job_type"),
@@ -191,7 +191,7 @@ PLACES_TTL = 300  # seconds the place list is reused
 MAX_PLACE_LIST = 2_000
 _PLACES = """
     SELECT p AS place, count(*) AS jobs FROM jobs CROSS JOIN LATERAL unnest(places) AS p
-    WHERE public AND closed_at IS NULL GROUP BY p ORDER BY count(*) DESC, p LIMIT %s
+    WHERE public AND closed_at IS NULL AND p LIKE 'US-%%' GROUP BY p ORDER BY count(*) DESC, p LIMIT %s
 """
 
 
@@ -221,8 +221,8 @@ place_list = _Places()
 
 
 def places(request: Request):
-    """Every place with live jobs (countries, U.S. states, cities) and how many jobs each has, for the
-    place filter. A job in several places counts in each."""
+    """Every U.S. state and city with live jobs and how many each has, for the place filter. A job in several
+    places counts in each."""
     _params(request, ())
     return replies.cached(request, {"places": place_list.get()}, PLACES_TTL)
 
@@ -285,6 +285,11 @@ def health(request: Request):
     return replies.plain({"status": "ok"})
 
 
+async def match(request: Request):
+    """The jobs that fit the résumé in the body, best first, under the same filters as /api/jobs."""
+    return await matching.answer(request, lambda: _query(_params(request, (*FILTERS, "page", "limit"))))
+
+
 ROUTES = (
     ("/api/jobs", jobs),
     ("/api/jobs/{id}", job),
@@ -299,3 +304,4 @@ def add_routes(app: FastAPI) -> None:
     """Put every route above on the app (each must also be on the Door's public list)."""
     for path, handler in ROUTES:
         app.add_api_route(path, handler, methods=["GET"])
+    app.add_api_route("/api/match", match, methods=["POST"])

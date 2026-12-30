@@ -97,6 +97,19 @@ def _description(p: dict) -> str:
     return mark_hidden("\n\n".join(parts), hidden)[:MAX_DESC]
 
 
+def _place(loc: dict, remote: str) -> str:
+    """The location to show: "Chiefland, FL, US" from a U.S. position's address, else the location's own name.
+
+    The name is the company's label ("Golden Gate (Naples Branch)", "HQ") and often leaves out the state. It's kept
+    when it already lists several parts, or when the job is remote and it doesn't name the office's city."""
+    name, city, state = (str(loc.get(k) or "").strip() for k in ("name", "city", "state"))
+    if loc.get("country") != "US" or not city or "remote" in f"{name} {city}".lower():
+        return name
+    if "," in name or (remote == "yes" and name and city.lower() not in name.lower()):
+        return name
+    return ", ".join(x for x in (city, state, "US") if x)
+
+
 def _etype(v) -> str:
     """'Full-time' / 'full time' -> 'full_time'."""
     return "_".join(re.findall(r"[a-z]+", str(v or "").lower()))
@@ -111,7 +124,7 @@ def _listing(p: dict, slug: str, company_uid: str) -> Listing:
         raise ValueError(f"bad position uid: {uid[:40]!r}")
     loc = p.get("location") if isinstance(p.get("location"), dict) else {}
     remote = _REMOTE.get(str(p.get("workplace_type") or "").lower(), "yes" if loc.get("is_remote") else "")
-    location = str(loc.get("name") or "")
+    location = _place(loc, remote)
     if remote == "yes" and "remote" not in location.lower():
         location = f"Remote ({location})" if location else "Remote"
     active = str(p.get("url_active_page") or "")

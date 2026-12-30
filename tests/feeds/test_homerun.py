@@ -7,7 +7,7 @@ from datetime import date
 import httpx
 import pytest
 
-from appa.feeds import FeedOptions
+from appa.feeds import Detail, FeedOptions, Listing
 from appa.feeds.boards import homerun as feed
 
 URL = "https://feed.homerun.co/jobs"
@@ -70,6 +70,27 @@ def test_parses_second_company(feed_http, load_fixture):
     assert out[0].url == "https://moneybird.homerun.co/afstudeer-stage-software-developer"
     assert out[1].hints["salary"] == "€4103.00 to €8545.00 per month"
     assert out[1].hints["category"] == "Software Development" and out[1].location == "Enschede of deels vanuit huis"
+
+
+def test_detail_reads_the_country_from_the_posting_page(feed_http):
+    url = "https://moneybird.homerun.co/site-reliability-engineer"
+    ld = (  # a real Moneybird posting, shortened
+        '{"@context": "https://schema.org/", "@type": "JobPosting", "description": "<p>Keep it up</p>",'
+        '"jobLocationType": "TELECOMMUTE", "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress",'
+        '"streetAddress": "Moutlaan 35", "addressLocality": "Enschede", "addressRegion": "Overijssel",'
+        '"postalCode": "7523MC", "addressCountry": "NL"}}, "applicantLocationRequirements": %s}'
+    )
+    page = '<html><script type="application/ld+json">%s</script></html>'
+    x = Listing(company="Moneybird", title="Site Reliability Engineer", url=url)
+    feed_http[url] = page % (ld % '{"@type": "Country", "name": "NL"}')
+    assert feed.detail(x) == Detail(text="Keep it up", hints={"country": "NL"}, location="Enschede, Overijssel")
+    assert [str(c.url) for c in feed_http.calls] == [url]
+    feed_http[url] = page % (ld % '[{"@type": "Country", "name": "NL"}, {"@type": "Country", "name": "US"}]')
+    assert feed.detail(x).hints == {"country": "NL, US"}
+    feed_http[url] = page % (ld % '{"@type": "Country", "name": "Netherlands"}')
+    assert feed.detail(x).hints == {"country": "NL"}  # one country, not two
+    feed_http[url] = "<html>no json here</html>"
+    assert feed.detail(x) == Detail()
 
 
 def test_hidden_text_flagged_and_types(feed_http):

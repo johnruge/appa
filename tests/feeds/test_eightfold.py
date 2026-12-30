@@ -178,6 +178,50 @@ def test_describe_v2_and_pcsx(feed_http):
         ef.describe(x.model_copy(update={"url": "https://netflix.eightfold.ai/careers?domain=netflix.com"}))
 
 
+def test_countries_of_every_place(feed_http):
+    la = "Los Angeles,California,United States of America"
+    feed_http[f"{NFLX}/api/apply/v2/jobs"] = {
+        "positions": [
+            {**_row(1), "locations": [la, "Vancouver,British Columbia,Canada"]},
+            {**_row(2), "locations": ["Remote"]},
+            {**_row(3), "locations": [], "location": "Remote, United States"},
+            {**_row(4), "locations": ["San Jose, CA"]},  # California, not Canada: the text says it better
+            {**_row(5), "locations": ["Toronto, ON, CA", "Austin, TX, US"]},
+        ]
+    }
+    out = ef.fetch("netflix:netflix.com", FeedOptions(queries=("a",)))
+    assert [x.hints.get("country") for x in out] == ["US, Canada", None, "US", None, "US, CA"]  # "Remote" is none
+    assert out[0].location == f"{la}; Vancouver,British Columbia,Canada" and out[2].location == "Remote, United States"
+
+
+def test_detail_states_country_and_places(feed_http):
+    v2 = {
+        "job_description": "<p>Draw.</p>",
+        "location": "Los Angeles,California,United States of America",
+        "locations": ["Los Angeles,California,United States of America", "Vancouver,British Columbia,Canada"],
+        "work_location_option": "remote_local",
+    }
+    feed_http[f"{NFLX}/api/apply/v2/jobs/7"] = v2
+    x = Listing(company="Netflix", title="Artist", url=f"{NFLX}/careers/job/7?domain=netflix.com")
+    d = ef.detail(x)
+    assert d.text == "Draw." == ef.describe(x) and d.hints == {"country": "US, Canada", "remote": "yes"}
+    assert d.location == "Los Angeles,California,United States of America; Vancouver,British Columbia,Canada"
+    assert ef.detail(x.model_copy(update={"location": d.location})).location == ""
+    ms = "https://morganstanley.eightfold.ai"
+    feed_http[f"{ms}/api/apply/v2/jobs/8"] = httpx.Response(403)
+    feed_http[f"{ms}/api/pcsx/position_details"] = {
+        "data": {
+            "jobDescription": "<p>Run it.</p>",
+            "locations": ["Alpharetta, Georgia, United States of America"],
+            "standardizedLocations": ["Alpharetta, GA, US"],
+            "workLocationOption": "onsite",
+        }
+    }
+    d = ef.detail(x.model_copy(update={"url": f"{ms}/careers/job/8?domain=morganstanley.com"}))
+    assert (d.text, d.hints) == ("Run it.", {"country": "US"})
+    assert d.location == "Alpharetta, Georgia, United States of America" and ef.BOARD.detail is ef.detail
+
+
 def test_board_of():
     assert ef.board_of("https://netflix.eightfold.ai/careers?domain=netflix.com") == "netflix:netflix.com"
     assert (

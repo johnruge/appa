@@ -1,10 +1,11 @@
 """BambooHR careers sites (https://{slug}.bamboohr.com/careers), through the JSON the public careers page uses.
 
-`/careers/list` returns every open posting in one response (no pagination, no dates, no text);
-`/careers/company-info` gives the company's display name; `/careers/{id}/detail` has the description,
-pay and posting date, so describe() fetches it only for postings that pass appa's free filters. No login
-or key; robots.txt only disallows the old /jobs/embed pages. Old `/jobs/view.php?id=N` links redirect to
-`/careers/N`, so both are recognised as boards.
+`/careers/list` returns every open posting in one response (no pagination, no dates, no text). It states a
+country for remote postings (`atsLocation.country`), but nearly every on-site one has only a city and state
+("Bedford", "Massachusetts"). `/careers/company-info` gives the company's display name. `/careers/{id}/detail`
+has the description, pay, posting date and the country (`location.addressCountry`), so detail() fetches it only
+for postings that pass appa's free filters. No login or key; robots.txt only disallows the old /jobs/embed
+pages. Old `/jobs/view.php?id=N` links redirect to `/careers/N`, so both are recognised as boards.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_json
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -74,20 +75,22 @@ def _company(slug: str) -> str:
     return name.strip() if isinstance(name, str) and name.strip() else slug
 
 
-def _location(row: dict) -> str:
-    """'City, State' from the row's location (or its ATS location), skipping blanks and repeats."""
-    loc = row.get("location") or {}
-    ats = row.get("atsLocation") or {}
-    parts = [
-        loc.get("city") or ats.get("city"),
-        loc.get("state") or ats.get("state") or ats.get("province"),
-        ats.get("country"),
-    ]
-    out: list[str] = []
-    for p in parts:
-        if isinstance(p, str) and p.strip() and p.strip() not in out:
-            out.append(p.strip())
-    return ", ".join(out)
+def _words(v) -> str:
+    """A field's text, or '' when it's blank or a filler ("x")."""
+    text = " ".join(v.split()) if isinstance(v, str) else ""
+    return text if len(text) > 1 else ""
+
+
+def _place(row: dict) -> tuple[str, str]:
+    """(location text, country) the row states. On-site postings fill `location`, remote ones `atsLocation`; when
+    both are filled the second only adds what the first leaves out, and only if it is the same place."""
+    loc = row.get("location") if isinstance(row.get("location"), dict) else {}
+    ats = row.get("atsLocation") if isinstance(row.get("atsLocation"), dict) else {}
+    city, state, country = (_words(loc.get(k)) for k in ("city", "state", "addressCountry"))
+    ats_city, ats_state = _words(ats.get("city")), _words(ats.get("state")) or _words(ats.get("province"))
+    if all(not a or not b or a.lower() == b.lower() for a, b in ((city, ats_city), (state, ats_state))):
+        city, state, country = city or ats_city, state or ats_state, country or _words(ats.get("country"))
+    return ", ".join(x for x in (city, state, country) if x), country
 
 
 def _hints(row: dict) -> dict[str, str]:
@@ -104,14 +107,14 @@ def _hints(row: dict) -> dict[str, str]:
         hints["remote"] = _REMOTE[str(row.get("locationType"))]
     if row.get("departmentLabel"):
         hints["category"] = str(row["departmentLabel"])
-    country = (row.get("atsLocation") or {}).get("country")
-    if isinstance(country, str) and country.strip():
-        hints["country"] = country.strip()
+    country = _place(row)[1]
+    if country:
+        hints["country"] = country
     return hints
 
 
 def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
-    """Every open posting on this company's BambooHR careers site (no descriptions; see describe())."""
+    """Every open posting on this company's BambooHR careers site (no descriptions; see detail())."""
     opts = opts or FeedOptions()
     slug = _slug(slug)
     data = get_json(f"{_base(slug)}/list")
@@ -135,7 +138,7 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
                     company=company,
                     title=str(row.get("jobOpeningName") or ""),
                     url=f"https://{slug}.bamboohr.com/careers/{job_id}",
-                    location=_location(row),
+                    location=_place(row)[0],
                     ats="bamboohr",
                     ats_job_id=job_id,
                     source_ref=f"{slug}:{job_id}",
@@ -164,22 +167,31 @@ def _posting(url: str) -> tuple[str, str] | None:
     return None
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text (with its posted pay, when given), from the careers detail endpoint."""
+def detail(listing: Listing) -> Detail:
+    """The posting's text (with its posted pay, when given), country and place, from the careers detail endpoint
+    (one request)."""
     ref = _posting(listing.url)
     if not ref:
-        return ""
+        return Detail()
     slug, job_id = ref
     data = get_json(f"{_base(slug)}/{quote(job_id, safe='')}/detail")
     job = ((data or {}).get("result") or {}).get("jobOpening") if isinstance(data, dict) else None
     if not isinstance(job, dict):
-        return ""
+        return Detail()
     text, hidden = html_to_text(str(job.get("description") or ""))
     text = mark_hidden(text, hidden)
-    pay = job.get("compensation")
-    if isinstance(pay, str) and pay.strip():
-        text = f"Compensation: {pay.strip()}\n\n{text}"
-    return text[:MAX_DESCRIPTION]
+    hints, (place, _) = _hints(job), _place(job)
+    pay = " ".join(job["compensation"].split()) if isinstance(job.get("compensation"), str) else ""
+    if pay:
+        text = f"Compensation: {pay}\n\n{text}"
+        if re.search(r"\d", pay):  # "Base salary range $125k-$190k", not "Competitive"
+            hints["salary"] = pay
+    return Detail(text=text[:MAX_DESCRIPTION], hints=hints, location="" if place == listing.location else place)
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -208,12 +220,13 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="kiln",
         public_use="allowed",
         terms="Public use: allowed, "
         "an employer's own board on its ATS: show facts and link to the employer's posting. "
         "Public careers-site JSON (no login); robots.txt disallows only /jobs/embed*.php. One list request "
-        "plus one company-info request per board; describe() is one request per posting.",
+        "plus one company-info request per board; detail() is one request per posting.",
         hosts=("bamboohr.com",),
     )
 )

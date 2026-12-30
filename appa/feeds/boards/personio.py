@@ -7,10 +7,16 @@ Personio documents this feed for showing a company's open positions on other sit
 "Retrieving open positions"). No `language` parameter is sent: `language=en` blanks the description of
 every position the company wrote only in German, while the default returns each in its own language.
 A board whose feed is switched off returns an empty <workzag-jobs/>; an unknown slug is a 404.
+
+The feed names offices ("Hamburg", "Remote") and never a country. The posting's page (/job/{id}) states it: its
+schema.org JobPosting has one jobLocation per office, each with an address and "addressCountry": "DE", so
+detail() reads that page. A "Remote" office carries the address the company gave it, often its headquarters (Hamburg
+at 1KOMMA5°), so the country of a job that is only "Remote" isn't taken from it.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import date
@@ -18,8 +24,8 @@ from urllib.parse import quote, urlparse
 
 from defusedxml import ElementTree
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
-from appa.sources.http import get_bytes
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
+from appa.sources.http import get_bytes, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
 log = logging.getLogger(__name__)
@@ -37,6 +43,9 @@ _TYPES = {
 }
 _SCHEDULES = {"full-time": "full_time", "part-time": "part_time", "full-or-part-time": "full_time, part_time"}
 _PERIODS = {"yearly": "year", "monthly": "month", "hourly": "hour", "weekly": "week", "daily": "day"}
+_POSTING = re.compile(r"^/job/(\d{1,20})(?:/|$)")
+_ONLY_REMOTE = re.compile(r"\W*(?:(?:100%|fully) )?(?:remote|home ?office)\W*", re.I)
+_LD = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.S | re.I)
 MAX_DESC = 100_000
 
 
@@ -153,6 +162,46 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
+def _job_posting(page: str) -> dict:
+    """The schema.org JobPosting block of a posting's page ({} when it has none)."""
+    for m in _LD.finditer(page):
+        try:
+            d = json.loads(m.group(1), strict=False)
+        except ValueError:
+            continue
+        if isinstance(d, dict) and d.get("@type") == "JobPosting":
+            return d
+    return {}
+
+
+def _addresses(p: dict) -> list[dict]:
+    """The address of each of the posting's offices."""
+    places = p.get("jobLocation")
+    places = places if isinstance(places, list) else [places]
+    got = [x.get("address") for x in places if isinstance(x, dict)]
+    return [a for a in got if isinstance(a, dict)]
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting's text and the countries of its offices, from its page (one request). The list already names
+    the offices, so the page's addresses are the location only when the listing has none."""
+    slug, m = board_of(listing.url), _POSTING.match(urlparse(listing.url.strip()).path)
+    if not slug or not m:
+        raise ValueError(f"not a personio posting link: {listing.url[:200]!r}")
+    page, _ = get_text(f"https://{quote(slug, safe='')}.jobs.personio.de/job/{m[1]}")
+    posting = _job_posting(page)
+    text, hidden = html_to_text(str(posting.get("description") or ""))
+    addresses = _addresses(posting)
+    countries = dict.fromkeys(c for a in addresses if (c := str(a.get("addressCountry") or "").strip()))
+    cities = dict.fromkeys(c for a in addresses if (c := str(a.get("addressLocality") or "").strip()))
+    known = countries and not _ONLY_REMOTE.fullmatch(listing.location)
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC],
+        hints={"country": ", ".join(countries)} if known else {},
+        location="" if listing.location else "; ".join(cities)[:500],
+    )
+
+
 def board_of(url: str) -> str | None:
     """The board slug of a {slug}.jobs.personio.de/.com link, or None (custom career domains aren't recognised)."""
     try:
@@ -176,12 +225,13 @@ BOARD = register_board(
         ats="personio",
         fetch=fetch,
         board_of=board_of,
+        detail=detail,
         example="1komma5grad",
         public_use="allowed",
         terms="Public use: allowed, "
         "an employer's own board on its ATS: show facts and link to the employer's posting. "
         "Public positions XML feed (no key), documented by Personio for listing a company's open jobs; "
-        "one request per board.",
+        "one request per board, one per detail().",
         hosts=("jobs.personio.de", "jobs.personio.com"),
     )
 )

@@ -1,4 +1,4 @@
-// The location box: type a city, state or country and pick one of the places that have open jobs.
+// The location box: type a city or state and pick one of the places that have open jobs.
 import { type KeyboardEvent, useId, useMemo, useState } from "react";
 import { formatCount } from "./format.ts";
 import { MAX_PLACES, type Place, placeKind, placeName, suggest } from "./places.ts";
@@ -43,12 +43,12 @@ export function PlaceBox({ places, chosen, onAdd }: Props) {
         className="place"
         type="text"
         role="combobox"
-        aria-label="Add a location: city, state or country"
+        aria-label="Add a location: city or state"
         aria-expanded={shown && options.length > 0}
         aria-controls={list}
         aria-autocomplete="list"
         aria-activedescendant={shown && options[active] ? `${list}-${active}` : undefined}
-        placeholder={full ? `Up to ${MAX_PLACES} places` : chosen.length ? "Add another…" : "City, state or country"}
+        placeholder={full ? `Up to ${MAX_PLACES} places` : chosen.length ? "Add another…" : "City or state"}
         disabled={full}
         value={text}
         maxLength={60}

@@ -5,7 +5,12 @@ A board slug is "tenant:section" (e.g. hdr:ex; some tenants live on shared hosts
 needs the section's numeric portal id, which appa reads from the section's jobsearch.ftl page (along with
 the company name from its title). Sections that need sign-in, or old ones without the faceted search, have
 no portal id and raise. Rows are positional columns (title, locations as a JSON string, posted date); they
-carry no description, so describe() reads it from the posting page. Applying needs a Taleo account.
+carry no description, so detail() reads it from the posting page. Applying needs a Taleo account.
+
+Places are written widest first: "United States-California-Irvine", "CA-Quebec-Mirabel". The search's location
+facet names its levels; when the first is "Country", the first part of a place is the job's country and the
+place is shown as "Irvine, California, United States". Ross Stores' places start with a state and its rows have
+no place at all. A job in several places is listed as "Multiple Locations"; its page names them all.
 """
 
 from __future__ import annotations
@@ -14,21 +19,32 @@ import html
 import json
 import re
 import time
+from collections.abc import Collection
 from datetime import date, datetime
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_text, post_json
 from appa.sources.text import html_to_text, mark_hidden
 
 MAX_PAGES = 40  # per query (25 rows a page)
 PAUSE = 0.5  # seconds between requests
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 HEADERS = {"Content-Type": "application/json", "tz": "GMT-04:00"}
 PAGES = ("jobsearch.ftl", "jobdetail.ftl", "moresearch.ftl")
 NOT_TENANTS = ("www", "tbe")  # tbe.taleo.net is Taleo Business Edition, a different product
 US_NAMES = ("united states", "united states of america", "usa", "us")
 DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y", "%m/%d/%Y", "%d/%m/%Y", "%Y-%m-%d", "%d-%b-%Y", "%b %d %Y")
+
+# Country codes sections write instead of the name. Many are also U.S. state codes ("CA-Quebec-Mirabel"), so the
+# name is used; any other code is passed on as it is.
+CODES = {
+    "US": "United States", "CA": "Canada", "MX": "Mexico", "GB": "United Kingdom", "UK": "United Kingdom",
+    "DE": "Germany", "FR": "France", "IN": "India", "CN": "China", "JP": "Japan", "AU": "Australia",
+    "BR": "Brazil", "CO": "Colombia", "AR": "Argentina", "IL": "Israel", "ID": "Indonesia", "MA": "Morocco",
+    "PA": "Panama", "AL": "Albania", "GA": "Gabon", "MD": "Moldova", "ME": "Montenegro", "MT": "Malta",
+}  # fmt: skip
 
 _TENANT = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _SECTION = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
@@ -36,6 +52,8 @@ _JOB = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _PORTAL = re.compile(r"portal(?:=|No:\s*')(\d{1,20})")
 _TITLE = re.compile(r"<title>([^<]{0,300})</title>", re.I)
 _HISTORY = re.compile(r'id="initialHistory"\s+value="([^"]*)"')
+_FIELD_NAMES = re.compile(r"_hlid:\s*\[([^\]]*)\]")  # the posting page's names for the values in initialHistory
+_NEXT_PLACE = re.compile(r",\s+(?=[^,-]+-)")  # between places: "Washington, D.C." has no "-" after its comma
 _GENERIC = re.compile(
     r"\b(?:job search|basic search|advanced search|search jobs|job description|find a career|"
     r"career section|careers?|jobs|taleo|sign in|home)\b",
@@ -162,19 +180,73 @@ def _date(text: str) -> date | None:
     return None
 
 
-def _locations(raw: object) -> str:
-    """The row's locations (a JSON-encoded list) as one line."""
+def _country_names(data: dict) -> set[str]:
+    """The countries in a search's location facet, lower case. Empty when the section's places don't start with
+    a country (the facet names its levels: "Country", "State/Province", "City")."""
+
+    def rows(x: dict, key: str) -> list[dict]:
+        """The objects in a list field."""
+        return [r for r in x[key] if isinstance(r, dict)] if isinstance(x.get(key), list) else []
+
+    for f in rows(data, "facetResults"):
+        if f.get("id") != "LOCATION":
+            continue
+        levels = [x for x in rows(f, "levelList") if x.get("level") == 1]
+        if not levels or str(levels[0].get("name") or "").strip().lower() != "country":
+            continue
+        values = [v for v in rows(f, "facetValueResults") if v.get("level") == 1]
+        return {str(v.get("text") or "").strip().lower() for v in values} - {""}
+    return set()
+
+
+def _places(raw: object) -> list[str]:
+    """The places in a row's location column (a JSON-encoded list), as the section writes them."""
     try:
         got = json.loads(raw) if isinstance(raw, str) else raw
     except ValueError:
-        return str(raw or "")[:500]
-    if isinstance(got, list):
-        return "; ".join(str(x) for x in got if x)[:500]
-    return str(got or "")[:500]
+        got = raw
+    return [str(x).strip() for x in (got if isinstance(got, list) else [got]) if x and str(x).strip()]
 
 
-def _listing(row: object, tenant: str, section: str, company: str, us: bool) -> Listing | None:
-    """A Listing from one search row, or None if it's malformed."""
+def _read_place(place: str, names: Collection[str], country_first: bool) -> tuple[str, str]:
+    """("Irvine, California, United States", "United States") from "United States-California-Irvine"; the place
+    unchanged and "" when its first part isn't known to be a country."""
+    low = place.lower()
+    known = max((n for n in names if low == n or low.startswith(n + "-")), key=len, default="")  # "guinea-bissau"
+    head = place[: len(known)] if known else place.split("-", 1)[0].strip()
+    if head.lower() in US_NAMES:
+        country = "United States"
+    elif country_first and (not names or head.lower() in names or re.fullmatch(r"[A-Z]{2}", head)):
+        country = CODES.get(head, head)
+    else:
+        return place, ""
+    rest = place[len(head) :].strip(" -")
+    if country == "United States" or rest.count("-") < 2:
+        state, _, city = rest.partition("-")
+        return ", ".join(x.strip() for x in (city, state, country) if x.strip()), country
+    return f"{rest}, {country}", country  # "Baden-Württemberg-Stuttgart": can't tell where the state ends
+
+
+def _read_places(places: list[str], names: Collection[str] = ()) -> tuple[str, str]:
+    """(every place, "; " between them; their countries, comma separated). `names` are the section's countries
+    when its search says places start with one. Without them (the posting's page doesn't say), one place that
+    starts with "United States" shows that the section puts the country first."""
+    country_first = bool(names) or any(p.split("-", 1)[0].strip().lower() in US_NAMES for p in places)
+    text, countries = "", []
+    for place in dict.fromkeys(places):
+        shown, country = _read_place(place, names, country_first)
+        if country:
+            countries.append(country)
+        joined = f"{text}; {shown}" if text else shown[:MAX_LOCATION]
+        text = joined if len(joined) <= MAX_LOCATION else text  # whole places only
+    return text, ", ".join(dict.fromkeys(countries))
+
+
+def _listing(
+    row: object, tenant: str, section: str, company: str, us: bool, names: Collection[str] = ()
+) -> Listing | None:
+    """A Listing from one search row, or None if it's malformed. `us` says the search was filtered to the U.S.:
+    the filter matches any of a job's places, so the row's own countries are kept beside it."""
     if not isinstance(row, dict) or not isinstance(row.get("column"), list):
         return None
     cols, job = row["column"], str(row.get("contestNo") or "").strip()
@@ -183,17 +255,20 @@ def _listing(row: object, tenant: str, section: str, company: str, us: bool) -> 
     if not (_JOB.match(job) and 0 <= linked < len(cols)):
         return None
     posted = next((d for i, c in enumerate(cols) if i != linked and i not in locs and (d := _date(c))), None)
+    location, country = _read_places(_places(cols[locs[0]]), names) if locs else ("", "")
+    if us and "United States" not in country.split(", "):
+        country = f"{country}, United States" if country else "United States"
     try:
         return Listing(
             company=company,
             title=str(cols[linked] or ""),
-            location=_locations(cols[locs[0]]) if locs else "",
+            location=location,
             url=f"{_section_url(tenant, section, 'jobdetail.ftl')}?job={quote(job, safe='')}&lang=en",
             posted_at=posted,
             ats="taleo",
             ats_job_id=job,
             source_ref=str(row.get("jobId") or "")[:300] or None,
-            hints={"country": "United States"} if us else {},
+            hints={"country": country} if country else {},
         )
     except ValueError:
         return None
@@ -204,7 +279,8 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     opts = opts or FeedOptions()
     tenant, section = parse_slug(slug)
     portal, company = _portal(tenant, section)
-    filters = _us_filter(_search(tenant, portal, _body("", 1, []))) if opts.us_only else []
+    probe = _search(tenant, portal, _body("", 1, [])) if opts.us_only else {}
+    filters, names = _us_filter(probe), _country_names(probe)
     out: list[Listing] = []
     seen: set[str] = set()  # contestNo: the tenant's public requisition number
     for query in opts.queries or ("",):
@@ -216,9 +292,10 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
             rows = data.get("requisitionList")
             if not rows or not isinstance(rows, list):
                 break
+            names = names | _country_names(data)
             new = 0
             for row in rows:
-                x = _listing(row, tenant, section, company, bool(filters))
+                x = _listing(row, tenant, section, company, bool(filters), names)
                 if x is None or x.ats_job_id in qseen:
                     continue
                 qseen.add(x.ats_job_id)
@@ -239,8 +316,39 @@ def _decode(part: str) -> str:
     return re.sub(r"\\(.)", r"\1", unquote(part))
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text, from its jobdetail.ftl page (one request)."""
+def _fields(page: str, parts: list[str]) -> dict[str, str]:
+    """The posting page's values by name ("primarylocation", "otherlocations", "jobschedule"...). The page state is
+    a plain list of values; the page's own script names them in order, starting after "rdPager!$!"."""
+    m = _FIELD_NAMES.search(page)
+    start = next((i for i, p in enumerate(parts) if p.startswith("rdPager!")), None)
+    if not m or start is None:
+        return {}
+    names = [n.removeprefix("reqlistitem.") for n in re.findall(r"'([^']*)'", m.group(1))]
+    out: dict[str, str] = {}
+    for name, value in zip(names, parts[start:], strict=False):
+        value = " ".join(_decode(value).split())
+        if value and not out.get(name):
+            out[name] = value
+    return out
+
+
+def _facts(fields: dict[str, str]) -> tuple[str, dict[str, str]]:
+    """(every place, hints) from the posting page's fields."""
+    places = [fields.get("primarylocation", ""), *_NEXT_PLACE.split(fields.get("otherlocations", ""))]
+    places = [p.strip() for p in places if p.strip()]
+    location, country = _read_places(places)
+    city = fields.get("sitecity", "")
+    if city and not country and len(places) == 1 and city in places[0].split("-")[1:]:
+        # Ross Stores: "New Jersey-Monmouth-West Long Branch-West Long Branch NJ" with the site's city beside it
+        location = f"{city}, {places[0].split('-', 1)[0].strip()}"
+    kind = {"full-time": "full_time", "part-time": "part_time"}.get(fields.get("jobschedule", "").lower(), "")
+    if re.search(r"\bintern(?:ship)?\b", fields.get("jobtype", ""), re.I):
+        kind = "internship"
+    return location, {k: v for k, v in (("country", country), ("employment_type", kind)) if v}
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting's text, places and countries, from its jobdetail.ftl page (one request)."""
     got = _parts(listing.url)
     job = (got[3].get("job") or [""])[0] if got else ""
     if not got or got[2] != "jobdetail.ftl" or not _JOB.match(job):
@@ -249,18 +357,22 @@ def describe(listing: Listing) -> str:
     page, _ = get_text(_section_url(tenant, section, "jobdetail.ftl"), params={"job": job, "lang": "en"})
     m = _HISTORY.search(page)
     if not m:
-        return ""
+        return Detail()
     parts = html.unescape(m.group(1)).split("!|!")
-    start = next((i for i, p in enumerate(parts) if p.startswith("!*!")), None)
-    if start is None:
-        return ""
+    location, hints = _facts(_fields(page, parts))
+    start = next((i for i, p in enumerate(parts) if p.startswith("!*!")), len(parts))
     chunks = []
     for p in parts[start:]:
         if not p:
             break
         chunks.append(_decode(p.removeprefix("!*!")))
-    text, hidden = html_to_text("\n".join(chunks))
-    return mark_hidden(text, hidden)[:MAX_DESC]
+    text = mark_hidden(*html_to_text("\n".join(chunks)))[:MAX_DESC] if chunks else ""
+    return Detail(text=text, hints=hints, location="" if location == listing.location else location)
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text, from its page (see detail)."""
+    return detail(listing).text
 
 
 BOARD = register_board(
@@ -269,6 +381,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="hdr:ex",
         public_use="allowed",
         terms="Public use: allowed, "

@@ -5,18 +5,23 @@ GET https://api.hireology.com/v2/public/careers/{slug}?page=N&page_size=100 retu
 with its description HTML, locations, remote flag, employment status, job family, organization name, posted
 pay and the human posting link (career_site_url). It is the API Hireology's own careers pages read, and
 careers.hireology.com/robots.txt allows all agents. Evergreen "Join our Talent Community" rows are skipped.
+The API gives city, state and zip but no country, and Canadian employers use Hireology too; the posting page's
+JobPosting JSON-LD has the country code ("US", "CA"), so detail() reads that page.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import time
 from datetime import date
 from urllib.parse import quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
-from appa.sources.http import get_json
+from bs4 import BeautifulSoup
+
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
+from appa.sources.http import get_json, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
 log = logging.getLogger(__name__)
@@ -181,6 +186,46 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
+def _posting(page: str) -> dict:
+    """The page's schema.org JobPosting JSON-LD as a dict, or {}."""
+    for tag in BeautifulSoup(page, "html.parser").find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(tag.string or "", strict=False)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("@type") == "JobPosting":
+            return data
+    return {}
+
+
+def _rows(v) -> list[dict]:
+    """A JSON-LD value that may be one object or a list of them, as a list."""
+    return [x for x in (v if isinstance(v, list) else [v]) if isinstance(x, dict)]
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting page's text, country code and places, from its JobPosting JSON-LD (one request)."""
+    if not board_of(listing.url):
+        raise ValueError("not a hireology posting link")
+    posting = _posting(get_text(listing.url)[0])
+    text, hidden = html_to_text(str(posting.get("description") or ""))
+    countries, places = [], []
+    for loc in _rows(posting.get("jobLocation")):
+        for a in _rows(loc.get("address")):
+            city, state, country = (
+                str(a.get(k) or "").strip() for k in ("addressLocality", "addressRegion", "addressCountry")
+            )
+            countries.append(country)
+            # Only "US" goes in the text: after a comma "CA" reads as California, not Canada.
+            places.append(", ".join(x for x in (city, state, country if country == "US" else "") if x))
+    country = ", ".join(dict.fromkeys(c for c in countries if c))
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC],
+        hints={"country": country} if country else {},
+        location="; ".join(dict.fromkeys(p for p in places if p))[:500],
+    )
+
+
 def board_of(url: str) -> str | None:
     """The board slug of a careers.hireology.com/{slug}[/{id}/description] link, or None."""
     try:
@@ -206,6 +251,7 @@ BOARD = register_board(
         ats="hireology",
         fetch=fetch,
         board_of=board_of,
+        detail=detail,
         example="hireology2",
         public_use="allowed",
         terms="Public use: allowed, "

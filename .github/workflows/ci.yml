@@ -41,6 +41,8 @@ jobs:
       - run: ruff format --check appa tests
       - name: Test database
         run: PGPASSWORD=postgres psql -v ON_ERROR_STOP=1 -h localhost -U postgres -d postgres -f scripts/ci-db.sql
+      - name: The small model for résumé matching  # its own tests skip if this download fails
+        run: appa model || echo "::warning::the model couldn't be fetched, so its tests are skipped"
       - name: Tests
         # -rs lists skips; without the database URLs the database tests would skip, so a skip for that fails CI.
         run: |

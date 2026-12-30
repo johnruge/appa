@@ -70,7 +70,9 @@ def test_an_allowed_list_with_an_ats_link_is_public(poller, pg, lst):
 
 
 def test_an_allowed_list_with_an_aggregator_link_is_not(poller, pg, lst):
-    x = Listing(company="Acme", title="Analyst", url="https://www.linkedin.com/jobs/view/987654")
+    x = Listing(
+        company="Acme", title="Analyst", url="https://www.linkedin.com/jobs/view/987654", location="New York, NY"
+    )
     assert not _list_job(poller, pg, lst, x)["public"]
 
 

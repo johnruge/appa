@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import pytest
 
-from appa.feeds import FeedOptions
+from appa.feeds import FeedOptions, Listing
 from appa.feeds.boards import personio as feed
 
 API = "https://1komma5grad.jobs.personio.de/xml"
@@ -40,6 +41,40 @@ def test_reads_positions_with_hints(feed_http, load_fixture):
     assert out[2].location == "Berlin; Berlin (Remote)" and out[2].hints["remote"] == "yes"
     assert out[3].hints["employment_type"] == "internship"
     assert all(x.url.startswith("https://") and not x.url.endswith("/xml") for x in out)
+
+
+def test_detail_reads_country_from_the_page(feed_http):
+    def place(city: str, code: str) -> dict:
+        """One office as the page's JobPosting states it."""
+        return {
+            "@type": "Place",
+            "address": {"@type": "PostalAddress", "addressLocality": city, "addressCountry": code},
+        }
+
+    def page(where) -> str:
+        """A posting page around a JobPosting block."""
+        jp = {"@type": "JobPosting", "description": "<p>Vision</p>", "jobLocation": where}
+        return f'<html><script type="application/ld+json">{json.dumps(jp)}</script></html>'
+
+    url = "https://1komma5grad.jobs.personio.de/job/2901011"
+    x = Listing(company="1KOMMA5°", title="Operations Manager", url=url + "?language=en", location="Hamburg; Berlin")
+    feed_http[url] = page([place("Hamburg", "DE"), place("Berlin", "DE")])
+    got = feed.detail(x)
+    assert [str(c.url) for c in feed_http.calls] == [url]
+    assert got.hints == {"country": "DE"} and got.location == "" and got.text == "Vision"
+    assert feed.BOARD.detail is feed.detail
+    feed_http[url] = page([place("Austin", "US"), place("Berlin", "DE")])
+    got = feed.detail(x.model_copy(update={"location": ""}))
+    assert got.hints == {"country": "US, DE"} and got.location == "Austin; Berlin"
+    feed_http[url] = page(place("Hamburg", "DE"))  # one office: an object, not a list
+    assert feed.detail(x).hints == {"country": "DE"}
+    # a job that is only "Remote" carries the head office's address, which doesn't say where it can be done from
+    assert feed.detail(x.model_copy(update={"location": "Remote"})).hints == {}
+    assert feed.detail(x.model_copy(update={"location": "Hamburg; Remote"})).hints == {"country": "DE"}
+    feed_http[url] = "<html>no data</html>"
+    assert feed.detail(x).hints == {}
+    with pytest.raises(ValueError):
+        feed.detail(x.model_copy(update={"url": "https://evil.com/job/2901011"}))
 
 
 def test_hidden_text_is_flagged(feed_http):

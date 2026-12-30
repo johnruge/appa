@@ -88,6 +88,7 @@ services:
       THEMUSE_API_KEY: "${THEMUSE_API_KEY:-}"
     networks: [data, egress]
     mem_limit: 1g
+    cpu_shares: 512 # half the usual: while the language model reads new jobs, visitors come first
     stop_grace_period: 30s
     depends_on:
       seed: { condition: service_completed_successfully }

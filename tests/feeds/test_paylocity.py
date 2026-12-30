@@ -95,6 +95,31 @@ def test_location_from_city_state_not_site_labels(feed_http, load_fixture):
     assert out["15"].location == "Remote" and out["15"].hints["country"] == "ZZZ"
 
 
+def test_every_country_code_becomes_a_name_or_two_letters():
+    assert feed._country("USA") == "United States" and feed._country("vnm") == "VN" and feed._country("CHE") == "CH"
+    assert feed._country("US") == "US" and feed._country(None) == "" and len(feed._ALPHA2) == 213
+    assert not set(feed._ALPHA2) & set(feed.COUNTRIES)
+
+
+def test_detail_reads_country_from_the_job_posting(feed_http):
+    address = {"@type": "PostalAddress", "addressLocality": "MINOT", "addressRegion": "ND", "addressCountry": "US"}
+    jp = {
+        "@type": "JobPosting",
+        "description": "<p>Lead the team.</p>",
+        "jobLocation": {"@type": "Place", "address": address},
+    }
+    feed_http[DETAIL] = f'<script type="application/ld+json">{json.dumps(jp)}</script>'
+    x = Listing(company="Kalix", title="Coordinator", url=DETAIL, location="MINOT, ND")
+    got = feed.detail(x)
+    assert got.hints == {"country": "US"} and got.text == "Lead the team." == feed.describe(x)
+    assert feed.BOARD.detail is feed.detail
+    address["addressCountry"] = {"@type": "Country", "name": "US"}  # schema.org's longer way to say it
+    feed_http[DETAIL] = f'<script type="application/ld+json">{json.dumps(jp)}</script>'
+    assert feed.detail(x).hints == {"country": "US"}
+    feed_http[DETAIL] = '<div class="job-preview-details"><p>Build models.</p></div>'  # a page without the block
+    assert feed.detail(x).hints == {} and feed.detail(x).text == "Build models."
+
+
 def test_empty_page_and_retired_board(feed_http):
     feed_http[MAIN_PAGE] = "<html>no data here</html>"
     assert feed.fetch(MAIN_GUID) == []

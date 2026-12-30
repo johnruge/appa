@@ -27,7 +27,7 @@ def test_lists_accept_comma_text_or_lists():
         {"window": "2d"},
         {"window": "2026-02-30"},
         {"window": "1999-01-01"},
-        {"country": "USA"},
+        {"levels": "senior"},
         {"region": "N1"},
         {"salary_min": "lots"},
         {"salary_min": -1},
@@ -43,7 +43,7 @@ def test_lists_accept_comma_text_or_lists():
         {"deadline_within": "\u0665"},  # Arabic-Indic five
         {"salary_min": "1e5"},
         {"window": "\uff12026-12-27"},  # a full-width digit
-        {"country": "\u017f\u017f"},  # long s, which uppercases to S
+        {"region": "\u017f\u017f"},  # long s, which uppercases to S
         {"region": "n\u0130"},
     ],
 )
@@ -70,8 +70,7 @@ def test_window_month_and_all():
 
 
 def test_codes_are_uppercased():
-    q = Query(country="us", region="ny")
-    assert (q.country, q.region) == ("US", "NY")
+    assert Query(region="ny").region == "NY"
 
 
 def test_cursor_round_trip():

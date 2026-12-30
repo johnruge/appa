@@ -3,8 +3,8 @@
 GET https://ats.rippling.com/api/v2/board/{slug}/jobs?page=N&pageSize=100 returns one page of the board as
 {"items": [...], "page", "pageSize", "totalItems", "totalPages"}. Each item is one (job, location) pair, so a
 job open in several places appears several times with the same id; fetch() merges them into one Listing.
-Items carry the title, department, locations (country, workplaceType) and the human posting URL, but no
-description, date or company name. GET https://ats.rippling.com/api/v2/board/{slug}/jobs/{id} returns one
+Items carry the title, department, locations (countryCode, country, workplaceType) and the human posting URL, but
+no description, date or company name. GET https://ats.rippling.com/api/v2/board/{slug}/jobs/{id} returns one
 posting with its description HTML, companyName, createdOn and pay range: fetch() asks it once per board for
 the company name, and describe() uses it for the posting text. No key; robots.txt only disallows /internal/.
 """
@@ -101,7 +101,7 @@ def _listing(j: dict, company: str) -> Listing:
         raise ValueError("posting url is not on ats.rippling.com")
     locs = j["locations"]
     names = list(dict.fromkeys(str(loc.get("name") or "").strip() for loc in locs if loc.get("name")))
-    countries = list(dict.fromkeys(str(loc["country"]) for loc in locs if loc.get("country")))
+    countries = list(dict.fromkeys(str(c) for loc in locs if (c := loc.get("countryCode") or loc.get("country"))))
     kinds = {str(loc.get("workplaceType") or "") for loc in locs}
     dept = str((j.get("department") or {}).get("name") or "").strip()
     hints = {

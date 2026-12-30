@@ -20,6 +20,28 @@ Postgres roles: `appa_owner` runs migrations; `appa_poller` writes jobs and can'
 Postgres on a unix socket only (no TCP), addresses in `data/dev.env`. Tests use the `pg` fixture in
 `tests/conftest.py` (its own schema per test run).
 
+## Which jobs the board keeps
+
+Jobs in the U.S. (and its territories) that someone starting out can apply to, in every field. Any other job is
+never saved, and a saved one that turns out not to fit is deleted. `appa/tags/scope.py` holds the rules and
+`appa/poller/scoping.py` applies them.
+
+- **Level**: a job stays if its `levels` hold `new_grad`, `entry`, `intern`, `mixed` or `unconfirmed`. One that is only
+  `mid` or `senior` doesn't.
+- **Country**: the strongest sign decides: the country the source's own field gives, then the location, the title, a
+  "Location:" line in the text, what the text takes for granted (a 401(k), pay in pounds), and last where the
+  employer's other jobs are. One place in the U.S. is enough. A job that only says "Remote" stays unless something says
+  it is abroad. Any other job must show that it is in the U.S.
+- **The posting's own page**: many boards list "2 Locations" or "Main Hospital" and give the country only on the
+  posting's page. `BoardFeed.detail()` reads it. Until it answers, `jobs.country_check` is `ask` (looks like the
+  U.S.: shown) or `hold` (unclear: hidden); then `ok`, or the job is deleted.
+- **What was left out** is remembered in `passed_over` (its key, a fingerprint of the listing, why), so the next read
+  doesn't tag it or open its page again. It is judged again when its listing or `scope.VERSION` changes, and
+  forgotten once no read has listed it for 30 days.
+
+A board's read still returns every open job it has (few boards can be asked for a level), so the poller sees the
+others' titles; it doesn't save them or open their pages.
+
 ## Tags
 
 A tag is set only when the posting says it explicitly. Otherwise it stays at its default (`unknown`,
@@ -44,7 +66,8 @@ in the description -> prose.
 
 Every job also has `levels`, each level it is open to, and the level filter matches on it: one level for
 most jobs; a years range covers each band it spans ("2-4 years" is entry and mid; "0-10 years" is new
-grad, entry, mid and senior). Bands: 0 years new grad, 1-2 entry, 3-5 mid, 6+ senior.
+grad, entry, mid and senior). Bands: 0 years new grad, 1-2 entry, 3-5 mid, 6+ senior. A job whose levels are only
+mid and senior isn't kept (see above), so the filter offers the other five.
 
 - Years: the **minimum required** for the job's main experience requirement. "Preferred", "nice to
   have" and "bonus" years don't count. "3-5 years" -> min 3, max 5. "5+ years" -> min 5. A degree
@@ -65,7 +88,7 @@ grad, entry, mid and senior). Bands: 0 years new grad, 1-2 entry, 3-5 mid, 6+ se
 | `clearance` | `required` / `preferred` / `not_mentioned` | A security clearance (Secret, TS/SCI, public trust, "ability to obtain" counts as required). |
 | `workplace` | `remote` / `hybrid` / `onsite` / `unknown` | ATS field, location "Remote", or explicit wording. |
 | `country`, `region` | ISO alpha-2, US state code | From the location when it names one country (and one state). |
-| `places` | `US`, `US-NY`, `US-NY/New York`, `GB/London` | Every country, U.S. state and city the location lists, so a job in "San Francisco; New York" is in both. Places in a country the source's field, title or text contradicts are left out. |
+| `places` | `US`, `US-NY`, `US-NY/New York`, `GB/London` | Every country, U.S. state and city the location lists, so a job in "San Francisco; New York" is in both. The filter offers U.S. states and cities. Places in a country the source's field, title or text contradicts are left out. |
 | `job_type` | `full_time` / `part_time` / `contract` / `internship` / `temporary` / `unknown` | ATS field or explicit wording. |
 | `family` | see below | The kind of work, from the title (description only to break ties: a plain "Engineering Manager" is software or engineering by what the posting talks about, and `other` until it is read). |
 | `salary_min`, `salary_max`, `salary_currency` | yearly numbers | The posted range. Hourly x 2080, monthly x 12. |
@@ -110,6 +133,21 @@ The short quotes on a job's page are its main points: up to 10 duties and 10 req
 and together at most a third of the posting. The page says how many others the posting has. `appa.tags.points` picks them by rule from the posting's own sections, the
 poller saves them in `job_points`, and `appa_web` reads only those. A posting with no clear sections has none.
 
+## Matching a résumé
+
+`POST /api/match` puts the public jobs that fit someone first, under the board's filters. Why it works this way, and
+how well: [matching.md](matching.md).
+
+- The page reads the file in the browser, takes out what looks like the name, contact details, schools, places and dates,
+  and shows what is left. Exactly that is sent. The server never writes it to the database, a file or a log. For at most
+  5 minutes it keeps, in memory and under a hash, what it worked out from it for the next page of the list: the separate
+  words, the model's numbers and the job list.
+- Each posting is read once, when its text arrives: its words are counted and the model turns it into 256 numbers, both
+  kept in `job_match`. A changed posting is read again, copies of a posting are read once, and the row goes when its job
+  closes. Nothing is computed again because the board changed.
+- `appa_web` holds the rows in memory and may read only them, not posting text.
+- The model runs in the poller and the API on the server's own CPU. Without its files, matching goes by words alone.
+
 ## Interfaces
 
 - `appa.core.normalize.search_text(s)`: the one normalizer for titles, at save and at query time.
@@ -117,18 +155,22 @@ poller saves them in `job_points`, and `appa_web` reads only those. A posting wi
 - `appa.search.refresh_words(conn)`: rebuilds `title_words` (the poller calls it after reads).
 - `appa.search.find(conn, Query) -> Page` and `appa.search.read(q: str) -> Reading` (how the
   query was understood).
-- API (all GET, JSON, no login, rate-limited):
+- `appa.match.board.Board.match(asked, allowed)`: the order; `appa.match.model`: the small language model.
+- API (JSON, no login, rate-limited; GET except `/api/match`):
   - `/api/jobs` with `q`, `level` (comma list), `window` (`1d`, `3d`, `7d`, `30d`, `90d`, `week`
     and `month` for this week (from Monday) or month so far, `all`, a month `2026-11`, a day
     `2026-12-27` or a range `2026-12-01..2026-12-27`; a past month, day or range includes jobs that
     closed since; the page defaults to `90d`), `sponsorship`, `citizenship`, `clearance`, `workplace`, `place` (comma list of
-    `places` values: any of them), `country` and `region` (a job in that country or U.S. state, by `places`),
+    U.S. states and cities from `places`: any of them), `region` (a U.S. state code),
     `job_type`, `family`, `salary_min`, `deadline_within` (days), `hide_reposts`, `limit`
     (at most 50), and `cursor` (the last page's `next_cursor`) or `page` (1 to 200, what the site's numbered pages use;
     new jobs shift them, so a program should follow the cursor). Returns `{jobs, next_cursor, reading, total_estimate}`.
   - `/api/jobs/{id}`: one job with its main points (`duties` and `asks`, both possibly empty, and `more_points`, how many others the posting has), its evidence, both dates, sources and when it was last checked, and
     `posting_read`: false while appa has only the title (the page then says "Not read yet", not "Not stated").
+  - `POST /api/match` with `{resume, want}` (12,000 and 200 characters at most, either may be empty) and the same filters
+    in the address: at most 300 jobs, best first. Each also has `why` (the person's words that the posting has) and
+    `copies` (the same posting in other places).
   - `/api/facets` with the same filters: counts per level, family, sponsorship, workplace, job type.
-  - `/api/places`: every place with live jobs and its count, most first (reused for 5 minutes).
+  - `/api/places`: every U.S. state and city with live jobs and its count, most first (reused for 5 minutes).
   - `/api/stats`: jobs live, new today, sources read in the last day, last read time.
   - `/health`.

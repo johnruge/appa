@@ -1,7 +1,7 @@
 [project]
 name = "appa"
 version = "0.1.0"
-description = "A job board for people starting out: every new posting, tagged by level, sponsorship and more."
+description = "A job board for new grads and entry-level people in the U.S.: every new posting, tagged by level, sponsorship and more."
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = [
@@ -14,6 +14,8 @@ dependencies = [
     "psycopg-pool>=3.2",
     "fastapi>=0.115",
     "uvicorn>=0.32",
+    "numpy>=2.1",
+    "onnxruntime>=1.24",  # runs the small language model that matches résumés, on our own server (appa/match)
 ]
 
 [project.optional-dependencies]
@@ -31,6 +33,7 @@ include = ["appa*"]
 
 [tool.setuptools.package-data]
 "appa.feeds" = ["seeds/*.csv"]
+"appa.tags" = ["cities.tsv.gz"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

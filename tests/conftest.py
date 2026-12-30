@@ -29,7 +29,19 @@ import os  # noqa: E402
 import secrets  # noqa: E402
 from urllib.parse import quote  # noqa: E402
 
-TABLES = ("job_evidence", "job_text", "job_sightings", "poll_runs", "jobs", "sources", "title_words", "fetch_limits")
+TABLES = (
+    "passed_over",
+    "job_pages",
+    "job_evidence",
+    "job_match",
+    "job_text",
+    "job_sightings",
+    "poll_runs",
+    "jobs",
+    "sources",
+    "title_words",
+    "fetch_limits",
+)
 
 
 class PG:

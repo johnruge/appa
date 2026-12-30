@@ -1,8 +1,10 @@
-// The board: a title search, how it was read, the filters, and a page of jobs, newest first.
+// The board: a title search, how it was read, the filters, and a page of jobs, newest first or best match first.
 import { type FormEvent, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { jobAddress, rememberBoard } from "./address.ts";
 import type { Job, Reading } from "./api.ts";
 import { FilterBar } from "./FilterBar.tsx";
+import { MatchBar } from "./MatchBar.tsx";
+import { keepMine, useMine } from "./mine.ts";
 import { addressQuery, type Filters, MAX_PAGE, MAX_QUERY, readFilters } from "./filters.ts";
 import { jobsCount, LEVEL_NAMES, rowFacts, safeLink } from "./format.ts";
 import { go, Link, OutLink } from "./navigation.tsx";
@@ -20,10 +22,12 @@ function boardAddress(f: Filters): string {
 
 /** The board page; its filters come from the address. */
 export function BoardPage({ search }: { search: string }) {
-  const filters = useMemo(() => readFilters(search), [search]);
+  const asked = useMemo(() => readFilters(search), [search]);
+  const mine = useMine();
+  const filters = useMemo(() => (mine ? asked : { ...asked, match: false }), [asked, mine]); // an address from someone else
   const [text, setText] = useState(filters.q);
   const [searchedFor, setSearchedFor] = useState(filters.q);
-  const [board, again] = useBoard(filters);
+  const [board, again] = useBoard(filters, filters.match ? mine : null);
   const facets = useFacets(filters);
   const places = usePlaces();
   const now = useNow();
@@ -77,6 +81,12 @@ export function BoardPage({ search }: { search: string }) {
     go(boardAddress({ ...next, q: text, page: 1 }), { keepScroll: true });
   }
 
+  /** Match with this from now on, best first; or with nothing, newest first again. */
+  function match(next: typeof mine) {
+    keepMine(next);
+    go(boardAddress({ ...filters, q: text, match: next !== null, page: 1 }), { keepScroll: true });
+  }
+
   /** Run the search now, without waiting for the pause. */
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -87,13 +97,13 @@ export function BoardPage({ search }: { search: string }) {
   }
 
   const remember = () => {
-    keepScroll(filters, { page: window.scrollY, table: table.current?.scrollTop ?? 0 });
+    keepScroll(filters, filters.match ? mine : null, { page: window.scrollY, table: table.current?.scrollTop ?? 0 });
     rememberBoard(location.pathname + location.search);
   };
   return (
     <>
       <header className="intro">
-        <h1>Find jobs the day they're posted.</h1>
+        <h1>New grad and entry-level jobs in the U.S., the day they're posted.</h1>
         <p className="small"><Freshness /></p>
       </header>
       <form role="search" action="/" method="get" onSubmit={submit}>
@@ -115,9 +125,10 @@ export function BoardPage({ search }: { search: string }) {
         <ReadingLine reading={board.reading} filters={filters} set={set} />
       </form>
 
-      <FilterBar filters={filters} facets={facets} places={places} total={board.loading ? null : board.total} set={set} />
+      <MatchBar mine={mine} on={filters.match} sort={(on) => set({ ...filters, match: on })} keep={match} />
+      <FilterBar filters={filters} facets={facets} places={places} total={board.loading || filters.match ? null : board.total} set={set} />
 
-      <Results table={table} board={board} now={now} remember={remember} again={again} page={filters.page}
+      <Results table={table} board={board} match={filters.match} now={now} remember={remember} again={again} page={filters.page}
         address={(page) => boardAddress({ ...filters, page })} onTurn={() => { turned.current = true; }} />
     </>
   );
@@ -126,6 +137,7 @@ export function BoardPage({ search }: { search: string }) {
 type ResultsProps = {
   table?: RefObject<HTMLDivElement | null>;
   board: Board;
+  match?: boolean; // best match first
   now: Date;
   remember: () => void;
   again: () => void;
@@ -136,7 +148,7 @@ type ResultsProps = {
 
 /** One page of jobs as a table: a heading row that stays in view, the jobs under it, and links to the other pages.
 It is a list in the markup, which suits a job better than cells do, so the column names are only for the eyes. */
-export function Results({ table, board, now, remember, again, page, address, onTurn }: ResultsProps) {
+export function Results({ table, board, match = false, now, remember, again, page, address, onTurn }: ResultsProps) {
   const last = pageCount(board.total ?? 0);
   const past = !board.loading && !board.problem && board.jobs.length === 0 && page > 1; // an old or made-up address
   return (
@@ -144,7 +156,7 @@ export function Results({ table, board, now, remember, again, page, address, onT
       <div ref={table} className="table" tabIndex={-1}>
         <div className="heading small">
           <p role="status" className={board.problem ? "problem" : board.loading ? "working" : undefined}>
-            {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last))}
+            {board.problem || (board.loading ? "Loading jobs…" : past ? `There is no page ${page}.` : statusLine(board.total, page, last, match))}
           </p>
           {board.jobs.length > 0 && <><span aria-hidden="true">Location</span><span aria-hidden="true" className="when">Dropped</span></>}
         </div>
@@ -165,10 +177,10 @@ export function Results({ table, board, now, remember, again, page, address, onT
 }
 
 /** What the list holds, for the status line. */
-function statusLine(total: number | null, page: number, last: number): string {
+function statusLine(total: number | null, page: number, last: number, match: boolean): string {
   if (total === null) return "";
   if (total === 0) return "No jobs match. Try fewer filters or another search.";
-  return `${jobsCount(total)}, newest first${last > 1 ? ` · page ${page} of ${last}` : ""}`;
+  return `${match ? `Your ${total === 1 ? "best match" : `${total} best matches`}` : `${jobsCount(total)}, newest first`}${last > 1 ? ` · page ${page} of ${last}` : ""}`;
 }
 
 /** One job in the list: the job, where it is, when it went up, and Apply on the right. The title opens the job here, with its
@@ -187,9 +199,11 @@ function JobRow({ job, now, remember }: { job: Job; now: Date; remember: () => v
           {job.company}
           {facts.terms && <span className="terms-line">{` · ${facts.terms}`}</span>}
         </p>
+        {job.why && job.why.length > 0 && <p className="why">Shared: {job.why.join(", ")}</p>}
       </div>
       <div className="where small">
         {facts.where && <p className="place" title={facts.where}>{facts.where}</p>}
+        {!!job.copies && <p>{`and ${job.copies} more ${job.copies === 1 ? "opening" : "openings"}`}</p>}
         {facts.workplace && <p>{facts.workplace}</p>}
       </div>
       <div className="when small">

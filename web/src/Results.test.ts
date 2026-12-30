@@ -91,3 +91,13 @@ test("a job with no usable link, or one that has closed, has no Apply button", (
   expect(closed).not.toContain("apply-button");
   expect(closed).toContain('href="/job/7"');
 });
+
+test("best match first: says so, and why each job is there", () => {
+  const html = list({ jobs: [{ ...job, why: ["GAAP", "journal"], copies: 2 }], total: 300 }, 1);
+  expect(html).toContain("Shared: GAAP, journal");
+  expect(html).toContain("and 2 more openings");
+  const props = { board: { ...base, jobs: [job], total: 300 }, match: true, now: new Date(), remember: () => {}, again: () => {}, page: 1, address: () => "/", onTurn: () => {} };
+  const best = renderToStaticMarkup(createElement(Results, props));
+  expect(best).toContain("Your 300 best matches · page 1 of 6");
+  expect(best).not.toContain("Shared:"); // nothing to say when the server gives no reason
+});

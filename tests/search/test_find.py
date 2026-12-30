@@ -30,7 +30,7 @@ def on_day(hour: int, minute: int = 0, days: int = 0) -> datetime:
 SEED = {
     "fde1": ("Forward Deployed Engineer", {"level": "new_grad", "family": "software", "workplace": "onsite"}),
     "fde2": ("Forward Deployed Software Engineer, New Grad", {"level": "new_grad", "family": "software"}),
-    "fde3": ("FDE - Federal", {"level": "mid", "family": "software", "dropped_at": ago(30)}),
+    "fde3": ("FDE - Federal", {"level": "unconfirmed", "family": "software", "dropped_at": ago(30)}),
     "fde_closed": ("Forward Deployed Engineer", {"closed_at": ago(1), "dropped_at": ago(5)}),
     "fde_private": ("Forward Deployed Engineer", {"public": False}),
     "sol1": ("Solutions Engineer", {"family": "sales", "level": "entry"}),
@@ -39,15 +39,15 @@ SEED = {
         {"level": "entry", "sponsorship": "yes", "workplace": "remote", "country": "US", "places": ["US"]},
     ),
     "swe2": ("Software Engineer, New Grad 2027", {"level": "new_grad", "sponsorship": "no", "workplace": "hybrid"}),
-    "swe3": ("Senior Software Engineer", {"level": "senior", "sponsorship": "yes", "dropped_at": ago(60)}),
+    "swe3": ("Senior Software Engineer", {"level": "mixed", "sponsorship": "yes", "dropped_at": ago(60)}),
     "swe4": ("SWE Intern", {"level": "intern", "job_type": "internship", "dropped_at": ago(100)}),
     "swe5": ("Software Development Engineer", {"level": "entry", "dropped_at": ago(150)}),
-    "swe6": ("Staff Software Engineer", {"level": "senior", "dropped_at": ago(24 * 20)}),
+    "swe6": ("Staff Software Engineer", {"level": "mixed", "dropped_at": ago(24 * 20)}),
     "swe_backfill": ("Software Engineer", {"level": "entry", "dropped_at": None}),
     "swe_repost": ("Software Engineer I", {"level": "entry", "repost_of": "swe1"}),
     "ml1": ("Machine Learning Engineer", {"level": "entry", "family": "data_ml", "salary_min": 150000}),
     "ml2": ("ML Engineer, Early Career", {"level": "new_grad", "family": "data_ml", "salary_max": 120000}),
-    "ai1": ("AI Research Scientist", {"level": "mid", "family": "science_research"}),
+    "ai1": ("AI Research Scientist", {"level": "unconfirmed", "family": "science_research"}),
     "rn1": (
         "Registered Nurse - ICU",
         {
@@ -72,24 +72,24 @@ SEED = {
     "acct2": ("Accounting Analyst", {"level": "entry", "family": "finance_accounting", "deadline": 40}),
     "audit": ("Internal Auditor", {"level": "entry", "family": "finance_accounting"}),
     "intern1": ("Finance Intern", {"level": "intern", "family": "finance_accounting", "job_type": "internship"}),
-    "pm1": ("Product Manager", {"level": "mid", "family": "product"}),
-    "pm2": ("Project Manager", {"level": "mid", "family": "operations"}),
+    "pm1": ("Product Manager", {"level": "unconfirmed", "family": "product"}),
+    "pm2": ("Project Manager", {"level": "unconfirmed", "family": "operations"}),
     "pm3": ("Associate Product Manager", {"level": "new_grad", "family": "product"}),
     "da1": ("Data Analyst", {"level": "entry", "family": "data_ml", "citizenship": "required"}),
     "da2": ("Junior Data Analyst", {"level": "entry", "family": "data_ml", "clearance": "required"}),
     "fs1": ("Full Stack Developer", {"level": "entry", "family": "software"}),
     "fs2": ("Fullstack Engineer", {"level": "entry", "family": "software"}),
-    "cpp": ("C++ Developer", {"level": "mid", "family": "software"}),
+    "cpp": ("C++ Developer", {"level": "unconfirmed", "family": "software"}),
     "ops1": ("Operations Associate", {"level": "entry", "family": "operations", "job_type": "full_time"}),
-    "sre1": ("Site Reliability Engineer", {"level": "mid", "family": "software"}),
+    "sre1": ("Site Reliability Engineer", {"level": "unconfirmed", "family": "software"}),
     "qa1": ("QA Engineer", {"level": "entry", "family": "software"}),
     "sales1": ("Sales Development Representative", {"level": "entry", "family": "sales"}),
     "hr1": ("HR Coordinator", {"level": "entry", "family": "people_hr"}),
     "teach": ("Math Teacher", {"level": "unconfirmed", "family": "education", "job_type": "part_time"}),
     "barista": ("Barista", {"level": "unconfirmed", "family": "retail_hospitality", "job_type": "part_time"}),
     "mech": ("Mechanical Engineer", {"level": "entry", "family": "engineering"}),
-    "elec": ("Electrical Engineer II", {"level": "mid", "family": "hardware"}),
-    "design": ("Product Designer", {"level": "mid", "family": "design", "workplace": "remote"}),
+    "elec": ("Electrical Engineer II", {"level": "unconfirmed", "family": "hardware"}),
+    "design": ("Product Designer", {"level": "unconfirmed", "family": "design", "workplace": "remote"}),
     # On DAY (a past day in New York): two live, one closed since, one private, two just outside the day.
     "day1": ("Data Engineer", {"dropped_at": on_day(9), "family": "data_ml"}),
     "day2": ("Backend Engineer", {"dropped_at": on_day(23, 30), "family": "software"}),
@@ -276,8 +276,8 @@ def test_level_chip_can_be_removed(board):
 
 
 def test_level_words_add_to_level_toggles(board):
-    got, _ = board(q="intern", levels="senior")
-    assert set(got) == {"swe4", "intern1", "swe3", "swe6"}  # typing "intern" adds interns to the senior toggle
+    got, _ = board(q="intern", levels="mixed")
+    assert set(got) == {"swe4", "intern1", "swe3", "swe6"}  # typing "intern" adds interns to the mixed toggle
 
 
 # ---- filters ----------------------------------------------------------------------------------------
@@ -286,7 +286,6 @@ def test_level_words_add_to_level_toggles(board):
 def test_filters(board):
     assert set(board(q="software engineer", sponsorship="yes")[0]) == {"swe1", "swe3"}
     assert set(board(workplace="remote,hybrid")[0]) == {"swe1", "swe2", "design"}
-    assert set(board(country="US")[0]) == {"swe1", "rn1", "rn2"}
     assert set(board(region="NY")[0]) == {"rn1", "rn2"}  # rn2 is in San Francisco and New York
     assert board(region="CA")[0] == ["rn2"]
     assert set(board(job_type="part_time")[0]) == {"teach", "barista"}
@@ -303,7 +302,7 @@ def test_place_finds_a_job_in_every_place_it_lists(board):
     assert set(board(place="US-NY/New York")[0]) == {"rn1", "rn2"}
     assert board(place="US-CA/San Francisco")[0] == ["rn2"]
     assert set(board(place="US-CA,US-NY")[0]) == {"rn1", "rn2"}  # any of them
-    assert board(place="GB/London")[0] == []
+    assert board(place="US-TX/Austin")[0] == []
     assert set(board(place="US-NY/New York", region="CA")[0]) == {"rn2"}  # both filters hold
 
 
@@ -363,7 +362,7 @@ def test_a_job_open_to_several_levels_shows_under_each(board, pg):
             "UPDATE jobs SET level = 'any', levels = ARRAY['new_grad','entry','mid','senior'] WHERE id = %s",
             (board.ids["ai1"],),
         )
-    for level in ("new_grad", "entry", "mid", "senior"):
+    for level in ("new_grad", "entry"):
         assert "ai1" in board(levels=level)[0]
     assert "ai1" not in board(levels="intern")[0]
 
@@ -427,7 +426,7 @@ def test_facets_count_each_value_ignoring_their_own_filter(board):
     # Workplace ignores the workplace filter: every software engineer job, split by workplace.
     assert f["workplace"]["remote"] == 1 and f["workplace"]["hybrid"] == 1
     # Level obeys the workplace filter: only the one remote software engineer job.
-    assert f["level"]["entry"] == 1 and f["level"]["senior"] == 0
+    assert f["level"]["entry"] == 1 and f["level"]["mixed"] == 0
     assert set(f) == {"level", "family", "sponsorship", "workplace", "job_type"}
 
 

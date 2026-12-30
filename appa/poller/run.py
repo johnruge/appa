@@ -1,6 +1,6 @@
 """The poll loop: pick the sources that are due, read them on a bounded thread pool, save what they return,
 then check links directly and rebuild the search word list. Posting text and re-tagging have a thread of their
-own, so they keep going while a long backlog of sources is read.
+own, so they keep going while a long backlog of sources is read, and so do the rows résumés are matched with.
 
 Every source has its own clock (`sources.next_poll_at`, `poll_every`). Picking a source leases it (pushes
 next_poll_at forward) inside a SKIP LOCKED update, so several poller processes never read the same source at
@@ -16,6 +16,7 @@ import logging
 import os
 import random
 import re
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -30,7 +31,8 @@ from pydantic import ValidationError
 
 from appa import feeds
 from appa.feeds import FeedOptions, Listing
-from appa.poller import checks, describe, limits, pointing, save, sources, tagging
+from appa.match import model
+from appa.poller import checks, describe, limits, matching, pointing, save, scoping, sources, tagging
 from appa.poller.config import CAP_MARGIN, READ_CAPS, Settings
 from appa.sources import http
 
@@ -133,6 +135,8 @@ class Poller:
         self.transport = limits.install(self.limiter)
         self._words_at: datetime | None = None
         self._points_done_at: datetime | None = None
+        self._matched_at: datetime | None = None
+        self._swept_at: datetime | None = None
 
     def close(self) -> None:
         """Put the HTTP transport back and close the pool."""
@@ -322,9 +326,21 @@ class Poller:
             return sum(ex.map(lambda j: _quietly(describe.describe_one, False, self.pool, j, self.settings, now), jobs))
 
     def retag(self) -> int:
-        """Re-tag one batch of jobs tagged by older rules; returns how many."""
+        """Re-tag one batch of jobs tagged by older rules, dropping those appa no longer keeps; returns how many."""
+        now, tries = self.clock(), self.settings.describe_tries
+
+        def settle(job_id: int) -> None:
+            """Keep or drop a job by its new tags, and show it if it may be shown."""
+            if scoping.settle(conn, job_id, now, tries):
+                save.refresh_public(conn, job_id)
+
         with self.pool.connection() as conn:
-            return tagging.retag(conn, self.settings.retag_batch)
+            return tagging.retag(conn, self.settings.retag_batch, settle)
+
+    def drop_senior(self) -> int:
+        """Drop one batch of jobs whose saved level appa no longer keeps; returns how many."""
+        with self.pool.connection() as conn:
+            return scoping.drop_senior(conn, self.settings.drop_batch, self.clock())
 
     def pick_points(self) -> int:
         """Pick the main points of one batch of postings; returns how many. Finding out that none is left reads the
@@ -337,8 +353,40 @@ class Poller:
         self._points_done_at = now if done < self.settings.points_batch else None
         return done
 
+    def match_jobs(self, reader: model.Model | None) -> int:
+        """Write the résumé-matching rows of one batch of jobs, then have the language model read a few; returns how
+        many it moved on. Like the points queue, it looks for jobs without a row at most every `match_rest`, and
+        every `match_sweep` for rows whose job is gone."""
+        now, done = self.clock(), 0
+        if not self._swept_at or now - self._swept_at >= self.settings.match_sweep:
+            with self.pool.connection() as conn:
+                matching.forget(conn)
+            self._swept_at = now
+        if not self._matched_at or now - self._matched_at >= self.settings.match_rest:
+            with self.pool.connection() as conn:
+                done = matching.fill(conn, self.settings.match_batch)
+            self._matched_at = now if done < self.settings.match_batch else None
+            if done == self.settings.match_batch:
+                return done  # every job gets its words before the slow part: the website waits for them
+        return done + (matching.read(self.pool, reader, self.settings.read_batch) if reader else 0)
+
+    def _match_loop(self, stop: threading.Event) -> None:
+        """Keep the matching rows up to date until told to stop. The model needs a lot of the processor, so this has a
+        thread of its own, which gives way to the others."""
+        if hasattr(os, "setpriority") and sys.platform == "linux":  # there a thread has its own priority
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        reader = _quietly(model.load, None)
+        if reader is None:
+            log.warning("the language model isn't in %s: résumés are matched by words and titles alone", model.folder())
+        while not stop.is_set():
+            if not _quietly(self.match_jobs, 0, reader):
+                stop.wait(self.settings.idle_sleep)
+
     def work_queues(self) -> int:
-        """One pass of the text, points and re-tag queues; returns how many jobs it moved on."""
+        """One pass of the text, points and re-tag queues; returns how many jobs it moved on. While jobs of levels
+        appa no longer keeps are left, only those are dropped: nothing is spent on them."""
+        if dropped := _quietly(self.drop_senior, 0):
+            return dropped
         return _quietly(self.describe_queue, 0) + _quietly(self.pick_points, 0) + _quietly(self.retag, 0)
 
     def _queue_loop(self, stop: threading.Event) -> None:
@@ -353,6 +401,8 @@ class Poller:
         jobs = checks.due(self.pool, self.settings, now)
         with ThreadPoolExecutor(self.settings.workers) as ex:
             results = list(ex.map(lambda j: _quietly(checks.check_one, "unknown", self.pool, j, now), jobs))
+        with self.pool.connection() as conn:
+            scoping.forget(conn, now)
         return {"checked": len(results), "closed": results.count("closed"), "stale": checks.close_stale(self.pool, now)}
 
     def refresh_words(self, force: bool = False) -> bool:
@@ -409,12 +459,17 @@ class Poller:
         # Posting text and re-tagging run beside the reads, not between them: during a big backlog a round lasts
         # words_every, and a batch per round would leave most jobs tagged from their title alone for days.
         stop = threading.Event()
-        queues = threading.Thread(target=self._queue_loop, args=(stop,), name="queues", daemon=True)
-        queues.start()
+        beside = [
+            threading.Thread(target=loop, args=(stop,), name=name, daemon=True)
+            for name, loop in (("queues", self._queue_loop), ("match", self._match_loop))
+        ]
+        for thread in beside:
+            thread.start()
         try:
             while True:
                 if not self.round(limit, kind, self.settings.words_every, queues=False):
                     self.sleep(self.settings.idle_sleep)
         finally:
             stop.set()
-            queues.join(timeout=30)
+            for thread in beside:
+                thread.join(timeout=30)

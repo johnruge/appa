@@ -75,7 +75,7 @@ def main(rows: int = 200_000, runs: int = 30) -> None:
                   g %% 10 <> 0,
                   CASE WHEN g %% 20 = 0 THEN NULL ELSE now() - (random() * interval '60 days') END,
                   CASE WHEN g %% 7 = 0 THEN now() - (random() * interval '5 days') END,
-                  (ARRAY['new_grad','entry','intern','mid','senior','unconfirmed','mixed'])[1 + g %% 7],
+                  (ARRAY['new_grad','entry','intern','unconfirmed','mixed'])[1 + g %% 5],
                   (ARRAY['yes','no','unknown','unknown'])[1 + g %% 4],
                   (ARRAY['remote','hybrid','onsite','unknown'])[1 + g %% 4],
                   (ARRAY['full_time','part_time','contract','internship','unknown'])[1 + g %% 5],

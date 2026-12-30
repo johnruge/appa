@@ -2,13 +2,15 @@
 
 `GET https://apply.workable.com/api/v1/widget/accounts/<slug>?details=true` returns the account's name and
 every published job in one response, each with its full HTML description (requirements and benefits
-included), so a board is one request and needs no describe() step. Unknown accounts return 404. The
+included), so a board is one request and needs no describe() step. A job open in several places is listed once
+per place, each row with the same shortcode and its own location (countryCode, country, region, city), so rows
+are merged into one Listing with every place. Unknown accounts return 404. The
 widget API is the one Workable offers for embedding a company's openings on its own site; it is
 rate-limited by IP, so the BoardFeed lists its host for pacing. The posting page is
 https://apply.workable.com/<slug>/j/<shortcode>/ and the shortcode is the posting's stable ID.
 
-The per-job endpoint `GET /api/v2/accounts/<slug>/jobs/<shortcode>` backs describe(), for listings that
-reach appa without a description.
+The per-job endpoint `GET /api/v2/accounts/<slug>/jobs/<shortcode>` backs detail(), for listings that reach
+appa without a description. It has every location in one list, and the workplace ("hybrid").
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import re
 from datetime import date
 from urllib.parse import quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources import http
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -25,6 +27,7 @@ API = "https://apply.workable.com/api/v1/widget/accounts/"
 DETAIL = "https://apply.workable.com/api/v2/accounts/"
 SITE = "https://apply.workable.com/"
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 
 _SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _SHORTCODE = re.compile(r"^[A-Za-z0-9]{1,40}$")
@@ -59,6 +62,7 @@ _LEVELS = {
     "director": "senior",
     "executive": "senior",
 }
+_WORKPLACE = {"remote": "yes", "hybrid": "hybrid", "on_site": "no"}
 
 
 def _slug(slug: str) -> str:
@@ -75,27 +79,48 @@ def _text(raw: str) -> str:
 
 
 def _location(job: dict) -> str:
-    """'City, Region, Country' for each listed location, joined with '; '."""
-    locs = [x for x in job.get("locations") or [] if isinstance(x, dict) and not x.get("hidden")]
+    """'City, Region, Country' for each listed location, U.S. ones first, joined with '; ' and cut after a whole
+    place."""
+    locs = job["locations"] if isinstance(job.get("locations"), list) else []
+    locs = [x for x in locs if isinstance(x, dict) and not x.get("hidden")]
     if not locs:
         locs = [{"city": job.get("city"), "region": job.get("state"), "country": job.get("country")}]
+    locs.sort(key=lambda x: x.get("countryCode") != "US")
     parts = [", ".join(str(p) for p in (x.get("city"), x.get("region"), x.get("country")) if p) for x in locs]
-    return "; ".join(p for p in parts if p)
+    text = "; ".join(p for p in dict.fromkeys(parts) if p)
+    return text if len(text) <= MAX_LOCATION else text[: MAX_LOCATION + 1].rpartition("; ")[0]
+
+
+def _country(job: dict) -> str:
+    """The country codes of the job's locations, comma separated, the U.S. first."""
+    locs = job["locations"] if isinstance(job.get("locations"), list) else []
+    locs = [x for x in locs if isinstance(x, dict)]
+    codes = {str(c) for x in locs if (c := x.get("countryCode") or x.get("country"))}
+    return ", ".join(sorted(codes, key=lambda c: (c != "US", c))) or str(job.get("country") or "")
+
+
+def _merge(rows: list) -> list[dict]:
+    """The widget's rows with one per job: a shortcode's later rows only add their locations to the first."""
+    jobs: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        job = jobs.setdefault(str(row.get("shortcode") or ""), {**row, "locations": []})
+        here = {"city": row.get("city"), "region": row.get("state"), "country": row.get("country")}
+        locs = row["locations"] if isinstance(row.get("locations"), list) else []
+        locs = locs or ([here] if here["country"] else [])
+        job["locations"] += [x for x in locs if x not in job["locations"]]
+    return list(jobs.values())
 
 
 def _hints(job: dict) -> dict[str, str]:
     """Facts the widget states: employment type, level, remote, country, category, degree."""
-    countries = {
-        str(x.get("countryCode") or x.get("country"))
-        for x in job.get("locations") or []
-        if isinstance(x, dict) and (x.get("countryCode") or x.get("country"))
-    }
     etype = str(job.get("employment_type") or "").strip().lower().replace("-", "_").replace(" ", "_")
     return {
         "employment_type": etype,
         "level": _LEVELS.get(str(job.get("experience") or "").strip().lower(), ""),
         "remote": "yes" if job.get("telecommuting") is True else "",
-        "country": ", ".join(sorted(countries)) or str(job.get("country") or ""),
+        "country": _country(job),
         "category": str(job.get("function") or job.get("department") or ""),
         "degrees": str(job.get("education") or ""),
     }
@@ -116,11 +141,9 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     data = http.get_json(API + quote(slug, safe=""), params={"details": "true"})
     company = str(data.get("name") or slug).strip() or slug
     out: list[Listing] = []
-    for job in data.get("jobs") or []:
+    for job in _merge(data.get("jobs") or []):
         if len(out) >= opts.max_results:
             break
-        if not isinstance(job, dict):
-            continue
         code = str(job.get("shortcode") or "")
         posted = _posted(job)
         if not _SHORTCODE.match(code) or (opts.since and posted and posted < opts.since):
@@ -145,17 +168,29 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
-def describe(listing: Listing) -> str:
-    """Full posting text (description, requirements, benefits) from the per-job endpoint."""
+def detail(listing: Listing) -> Detail:
+    """Full posting text (description, requirements, benefits), countries, places and workplace from the per-job
+    endpoint (one request)."""
     if listing.ats_job_id is None:
-        return ""
+        return Detail()
     slug = _slug(board_of(listing.url) or "")
     code = listing.ats_job_id
     if not _SHORTCODE.match(code):
         raise ValueError(f"not a Workable shortcode: {code!r}"[:200])
     job = http.get_json(f"{DETAIL}{quote(slug, safe='')}/jobs/{quote(code, safe='')}")
     raw = "".join(str(job.get(k) or "") for k in ("description", "requirements", "benefits"))
-    return _text(raw)
+    hints = {"country": _country(job), "remote": _WORKPLACE.get(str(job.get("workplace") or ""), "")}
+    place = _location(job)
+    return Detail(
+        text=_text(raw),
+        hints={k: v for k, v in hints.items() if v},
+        location="" if place == listing.location else place,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """Full posting text (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -187,6 +222,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="tickpick",
         public_use="allowed",
         terms="Public use: allowed, "

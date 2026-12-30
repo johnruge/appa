@@ -6,8 +6,9 @@ every open posting on one page: each <li class="job-offer-item"> carries the can
 a remote flag and a location key, and shows the title, team and workplace (Onsite/Remote/Hybrid). Postings
 are grouped under <h3> city headings; a posting listed under several cities is merged into one Listing.
 The numeric id at the end of the posting link is the stable job ID. The page title is
-"{Company} - Job offers, offices and team". The list has no description or date, so describe() fetches the
-posting page (its rich-text body, falling back to the JSON-LD JobPosting). robots.txt: "Allow: /".
+"{Company} - Job offers, offices and team". The list has no description, date or country, so detail() fetches the
+posting page: its rich-text body (falling back to the JSON-LD JobPosting), the JSON-LD country code and the place in
+its fact list ("London, England, United Kingdom"). Remote postings show only "Remote". robots.txt: "Allow: /".
 Factorial is common in Spain and Portugal.
 """
 
@@ -20,7 +21,7 @@ from urllib.parse import quote, urlparse
 
 from bs4 import BeautifulSoup
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_text
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -176,24 +177,49 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return list(out.values())
 
 
-def describe(listing: Listing) -> str:
-    """The posting page's description text (hidden text flagged), falling back to its JSON-LD description."""
-    html, _ = get_text(listing.url)
-    soup = BeautifulSoup(html, "html.parser")
-    body = soup.select_one("div.styledText")
-    if body is not None:
-        text, hidden = html_to_text(str(body))
-        if text:
-            return mark_hidden(text, hidden)[:MAX_DESC]
+def _posting(soup: BeautifulSoup) -> dict:
+    """The page's JSON-LD JobPosting as a dict, or {} (remote postings have none)."""
     for tag in soup.find_all("script", type="application/ld+json"):
         try:
-            data = json.loads(tag.string or "")
+            data = json.loads(tag.string or "", strict=False)
         except ValueError:
             continue
-        if isinstance(data, dict) and data.get("description"):
-            text, hidden = html_to_text(str(data["description"]))
-            return mark_hidden(text, hidden)[:MAX_DESC]
-    return ""
+        if isinstance(data, dict) and data.get("@type") == "JobPosting":
+            return data
+    return {}
+
+
+def _place(soup: BeautifulSoup, posting: dict) -> tuple[str, str]:
+    """(country code, "London, England, United Kingdom") the posting page states; "" for what it doesn't."""
+    loc = posting.get("jobLocation")
+    a = loc.get("address") if isinstance(loc, dict) else None
+    if not isinstance(a, dict):
+        return "", ""
+    city, country = (" ".join(str(a.get(k) or "").split()) for k in ("addressLocality", "addressCountry"))
+    facts = [" ".join(li.get_text(" ", strip=True).split()) for li in soup.select("li.border-b")]
+    return country, next((f for f in facts if city and f.startswith(f"{city}, ")), "")[:500]
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting page's text (hidden text flagged; its JSON-LD description when the body is missing), country and
+    full location (one request)."""
+    html, _ = get_text(listing.url)
+    soup = BeautifulSoup(html, "html.parser")
+    posting = _posting(soup)
+    text, hidden = html_to_text(str(soup.select_one("div.styledText") or ""))
+    if not text:
+        text, hidden = html_to_text(str(posting.get("description") or ""))
+    country, place = _place(soup, posting)
+    if ";" in listing.location:  # listed under several cities: the page states one address, so it can't speak for all
+        country = ""
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC], hints={"country": country} if country else {}, location=place
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's text alone; "" if none (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -221,6 +247,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="careers",
         public_use="allowed",
         terms="Public use: allowed, "

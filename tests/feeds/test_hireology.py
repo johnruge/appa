@@ -7,7 +7,7 @@ from datetime import date
 
 import pytest
 
-from appa.feeds import FeedOptions
+from appa.feeds import Detail, FeedOptions, Listing
 from appa.feeds.boards import hireology as feed
 
 API = "https://api.hireology.com/v2/public/careers/hireology2"
@@ -41,6 +41,31 @@ def test_reads_jobs_with_hints(feed_http, load_fixture):
     assert out[2].hints["salary"] == "130000-150000/year"
     assert out[4].hints["employment_type"] == "full_time" and out[4].posted_at == date(2026, 10, 20)
     assert all(x.url.startswith("https://careers.hireology.com/") and "api." not in x.url for x in out)
+
+
+@pytest.mark.parametrize(
+    "address,hints,location",
+    [  # addresses from real postings (Hireology; BMW Toronto)
+        (("Chicago", "IL", "60602", "US"), {"country": "US"}, "Chicago, IL, US"),
+        (("Toronto", "ON", "M4M 1B5", "CA"), {"country": "CA"}, "Toronto, ON"),
+    ],
+)
+def test_detail_reads_the_country_from_the_posting_page(feed_http, address, hints, location):
+    url = "https://careers.hireology.com/hireology2/2942156/description"
+    keys = ("addressLocality", "addressRegion", "postalCode", "addressCountry")
+    where = {"@type": "Place", "address": {"@type": "PostalAddress"} | dict(zip(keys, address, strict=True))}
+    ld = {"@type": "JobPosting", "description": "<p>Sell cars</p>", "jobLocation": where}
+    feed_http[url] = f'<html><script type="application/ld+json">{json.dumps(ld)}</script></html>'
+    x = Listing(company="c", title="t", url=url)
+    assert feed.detail(x) == Detail(text="Sell cars", hints=hints, location=location)
+    assert [str(c.url) for c in feed_http.calls] == [url]
+    ld["jobLocation"] = [where, where | {"address": {"addressCountry": "GB"}}]
+    feed_http[url] = f'<html><script type="application/ld+json">{json.dumps(ld)}</script></html>'
+    assert feed.detail(x).hints == {"country": f"{address[3]}, GB"} and feed.detail(x).location == location
+    feed_http[url] = "<html>no json here</html>"
+    assert feed.detail(x) == Detail()
+    with pytest.raises(ValueError):
+        feed.detail(Listing(company="c", title="t", url="https://evil.com/hireology2/1/description"))
 
 
 def test_pagination_stops_at_count(monkeypatch, load_fixture):

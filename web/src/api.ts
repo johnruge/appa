@@ -2,6 +2,7 @@
 // really is; Caddy (or Vite, in development) knows.
 
 import type { Place } from "./places.ts";
+import type { Mine } from "./resume.ts";
 
 // "any": a years range from 0 to senior ("0-10 years"); such a job shows under every level in `levels`.
 export type Level = "new_grad" | "entry" | "intern" | "mid" | "senior" | "unconfirmed" | "mixed" | "any";
@@ -42,6 +43,8 @@ export type Job = {
   reposted: boolean;
   closed: boolean;
   close_match?: boolean;
+  why?: string[]; // when matching a résumé: the person's own words that the posting has
+  copies?: number; // and how many other places the same posting is in
 };
 
 /** duties and asks are the posting's main points, short quotes; empty when it has no clear ones. posting_read is false
@@ -77,11 +80,13 @@ export class ApiError extends Error {
   }
 }
 
-/** Fetch one API address as JSON; any failure becomes an ApiError with a sentence to show. */
-async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+/** Fetch one API address as JSON; any failure becomes an ApiError with a sentence to show. With a body it is a POST. */
+async function get<T>(path: string, signal?: AbortSignal, body?: unknown): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { signal, headers: { Accept: "application/json" } });
+    const send = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
+    const headers = { Accept: "application/json", ...(body !== undefined && { "Content-Type": "application/json" }) };
+    res = await fetch(path, { signal, headers, ...send });
   } catch {
     if (signal?.aborted) throw new ApiError("cancelled", "Cancelled.");
     throw new ApiError("offline", "Can't reach the job board. Check your connection and try again.");
@@ -127,6 +132,7 @@ export function readJson(text: string): unknown {
 
 export const api = {
   jobs: (params: URLSearchParams, signal?: AbortSignal) => get<JobsPage>(withQuery("/api/jobs", params), signal),
+  match: (params: URLSearchParams, mine: Mine, signal?: AbortSignal) => get<JobsPage>(withQuery("/api/match", params), signal, mine),
   facets: (params: URLSearchParams, signal?: AbortSignal) => get<Facets>(withQuery("/api/facets", params), signal),
   places: (signal?: AbortSignal) => get<{ places: Place[] }>("/api/places", signal),
   job: (id: number, signal?: AbortSignal) => get<JobDetail>(`/api/jobs/${id}`, signal),

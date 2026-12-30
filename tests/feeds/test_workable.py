@@ -33,6 +33,48 @@ def test_reads_widget_jobs_with_hints(feed_http, load_fixture):
     assert "<p>" not in swe.description
 
 
+def _row(code: str, country: str, cc: str, city: str = "", region: str | None = None) -> dict:
+    """One row of the widget: a job open in several places has one row per place."""
+    place = {"country": country, "countryCode": cc, "city": city, "region": region, "hidden": False}
+    return {
+        "title": "SWE",
+        "shortcode": code,
+        "country": country,
+        "city": city,
+        "state": region or "",
+        "locations": [place],
+    }
+
+
+def test_rows_of_one_job_become_one_listing_with_every_place(feed_http):
+    feed_http[feed.API + "acme"] = {
+        "name": "Acme",
+        "jobs": [
+            _row("793C74ABA7", "United States", "US", "Austin", "Texas"),
+            _row("AAA111", "India", "IN", "Pune", "Maharashtra"),
+            _row("793C74ABA7", "Mexico", "MX"),
+            _row("793C74ABA7", "United States", "US", "Austin", "Texas"),  # the same place again
+            _row("BBB222", "Mexico", "MX"),
+            _row("BBB222", "United States", "US"),
+        ],
+    }
+    assert [(x.ats_job_id, x.location, x.hints["country"]) for x in feed.fetch("acme")] == [
+        ("793C74ABA7", "Austin, Texas, United States; Mexico", "US, MX"),
+        ("AAA111", "Pune, Maharashtra, India", "IN"),
+        ("BBB222", "United States; Mexico", "US, MX"),
+    ]
+
+
+def test_rows_without_a_locations_list_still_count(feed_http):
+    old = {"title": "SWE", "shortcode": "AAA111", "country": "Canada", "city": "Toronto", "state": "Ontario"}
+    feed_http[feed.API + "acme"] = {
+        "name": "Acme",
+        "jobs": [old, {**old, "country": "United States", "city": "", "state": ""}],
+    }
+    (x,) = feed.fetch("acme")
+    assert x.location == "Toronto, Ontario, Canada; United States" and x.hints["country"] == "Canada, United States"
+
+
 def test_since_cap_malformed_and_hidden_text(feed_http):
     good = {
         "title": "SWE",
@@ -67,12 +109,21 @@ def test_describe_uses_detail_endpoint(feed_http):
         "description": "<p>About.</p>",
         "requirements": "<ul><li>Python</li></ul>",
         "benefits": "<p>401k</p>",
+        "workplace": "hybrid",
+        "location": {"city": "Austin", "country": "United States", "countryCode": "US", "region": "Texas"},
+        "locations": [
+            {"city": "Austin", "country": "United States", "countryCode": "US", "hidden": False, "region": "Texas"}
+        ],
     }
     listing = feed.Listing(
         company="Rokt", title="SWE", url="https://apply.workable.com/rokt/j/616F2D0286/", ats_job_id="616F2D0286"
     )
     text = feed.describe(listing)
     assert "About." in text and "Python" in text and "401k" in text
+    got = feed.detail(listing)
+    assert got.text == text and got.location == "Austin, Texas, United States"
+    assert got.hints == {"country": "US", "remote": "hybrid"} and feed.BOARD.detail is feed.detail
+    assert feed.detail(listing.model_copy(update={"ats_job_id": None})).hints == {}
 
 
 @pytest.mark.parametrize(

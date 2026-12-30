@@ -8,8 +8,8 @@ export function AboutPage() {
     <article className="prose">
       <h1>About appa</h1>
       <p className="lede">
-        appa reads employers' own career pages, so you see a job the day it goes up, and it tags each job only with
-        what the posting actually says.
+        appa is a job board for people starting out in the U.S.: new grads, entry level and interns. It reads
+        employers' own career pages, so you see a job the day it goes up.
       </p>
 
       <div className="notes">
@@ -19,7 +19,7 @@ export function AboutPage() {
         </section>
         <section>
           <h2>Tags you can trust</h2>
-          <p>Written rules, no AI. A tag is set only when the posting says it plainly; otherwise the page says "not stated".</p>
+          <p>Written rules set them, never AI. A tag is set only when the posting says it plainly; otherwise the page says "not stated".</p>
         </section>
         <section>
           <h2>Free, no login</h2>
@@ -28,14 +28,21 @@ export function AboutPage() {
       </div>
 
       <details className="fold">
+        <summary>Which jobs are here</summary>
+        <p>
+          Jobs in the U.S., in every field, that someone starting out can apply to. A job that is only for mid-level or
+          senior people is left out, and so is one that is only in another country. A job that just
+          says "Remote" stays. If a posting gives no level, it is here as "Unconfirmed", so you can decide.
+        </p>
+      </details>
+
+      <details className="fold">
         <summary>What each level means</summary>
         <dl className="terms">
           <dt>New grad</dt><dd>Says new grad, recent graduate, early career or class of 2026/27, or asks for no experience.</dd>
           <dt>Entry</dt><dd>Says entry level or junior, a level I title ("Analyst 1"), or asks for up to 2 years.</dd>
           <dt>Intern</dt><dd>Internships, co-ops, placements and working students.</dd>
-          <dt>Mid</dt><dd>Asks for 3 to 5 years, or a level II or III title.</dd>
-          <dt>Senior</dt><dd>Asks for 6+ years, or a senior, staff, principal, lead or director title.</dd>
-          <dt>Any level</dt><dd>Asks for a range from none to senior ("0–10 years"), so it shows under every level. A narrower range shows under each level it spans.</dd>
+          <dt>Any level</dt><dd>Asks for a range that starts at none ("0–10 years"), so it shows under New grad and Entry.</dd>
           <dt>Mixed</dt><dd>An entry title that asks for 3+ years. Both facts are shown.</dd>
           <dt>Unconfirmed</dt><dd>The posting gives no level and no years.</dd>
         </dl>
@@ -56,6 +63,20 @@ export function AboutPage() {
           The box searches job titles. It forgives typos and knows short forms ("swe", "FDE"), and it says under the
           box how it read you. Level words like "intern" add that level; remove the chip to search them as plain
           words. Filters live in the address, so a view can be shared.
+        </p>
+      </details>
+
+      <details className="fold">
+        <summary>How résumé matching works</summary>
+        <p>
+          Your file is read in your browser and never sent. The page takes out what looks like your name, contact
+          details, schools, places and dates, and shows you what is left. That text is sent, plus what you say you want.
+          Our server compares it with every open job in two ways: by the words both have, and by meaning, with a small
+          language model that runs on our own server. No outside AI service is used. We don't store your text; what we
+          worked out from it is gone within 5 minutes. It stays in your browser until you remove it.
+        </p>
+        <p>
+          The order is a suggestion. Each match shows the words it shares with your résumé, so you can judge it yourself.
         </p>
       </details>
 

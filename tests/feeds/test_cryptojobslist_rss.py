@@ -74,7 +74,12 @@ def test_us_only_drops_foreign_onsite(feed_http, load_fixture):
         ("New York / Chicago,IL / California / San Francisco", True),
         ("San Francisco, CA", True),
         ("USA", True),
-        ("Remote / Europe", True),
+        ("Remote", True),
+        ("US / Hong Kong / Singapore", True),
+        ("New York, United States, United States, Canada", True),
+        ("Remote / Europe", False),  # remote, but not in the U.S.
+        ("Remote - Canada", False),
+        ("Brazil, Peru, Colombia, Argentina, Mexico, Brazil", False),
         ("", True),
         ("North America", True),
         ("Canary Wharf, London, UK", False),
@@ -86,6 +91,28 @@ def test_us_only_drops_foreign_onsite(feed_http, load_fixture):
 def test_us_filter_locations(feed_http, loc, kept):
     feed_http[URL] = _feed(_item(loc=loc))
     assert bool(feed.fetch("all")) is kept
+
+
+@pytest.mark.parametrize(
+    "loc,country",
+    [
+        ("US / Remote", "US"),
+        ("Remote - USA", "US"),
+        ("New York", None),
+        ("Join us in London", None),
+        ("Toronto, Canada", None),
+    ],
+)
+def test_country_only_when_the_location_says_it(feed_http, loc, country):
+    feed_http[URL] = _feed(_item(loc=loc))
+    assert feed.fetch("all", WORLD)[0].hints.get("country") == country
+
+
+def test_long_city_list_is_cut_at_a_whole_place(feed_http):
+    """Real postings list 40 U.S. cities (over 1,000 characters); they used to be skipped."""
+    feed_http[URL] = _feed(_item(loc="; ".join(["Atlanta, Georgia, United States"] * 40)))
+    [x] = feed.fetch("all")
+    assert len(x.location) <= 500 and x.location.endswith("Georgia, United States") and x.hints["country"] == "US"
 
 
 def test_tag_slug_filters(feed_http, load_fixture):

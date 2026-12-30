@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { type ApiError, api, type Facets, type Job, type Reading } from "./api.ts";
 import { apiParams, type Filters } from "./filters.ts";
 import type { Place } from "./places.ts";
+import type { Mine } from "./resume.ts";
 
 /** How far down the page is, and the table inside it (which scrolls by itself on a big enough screen). */
 export type Scroll = { page: number; table: number };
@@ -37,9 +38,12 @@ function keep(key: string, board: Board) {
   while (kept.size > KEEP_AT_MOST) kept.delete(kept.keys().next().value as string);
 }
 
+/** One view's name: its filters, and what it is matched with when the best match comes first. */
+const viewKey = (filters: Filters, mine: Mine | null) => apiParams(filters).toString() + (mine ? `#${JSON.stringify(mine)}` : "");
+
 /** Note how far down the person was in this view. */
-export function keepScroll(filters: Filters, scroll: Scroll) {
-  const key = apiParams(filters).toString();
+export function keepScroll(filters: Filters, mine: Mine | null, scroll: Scroll) {
+  const key = viewKey(filters, mine);
   const board = remembered(key);
   if (board) keep(key, { ...board, scroll });
 }
@@ -47,9 +51,10 @@ export function keepScroll(filters: Filters, scroll: Scroll) {
 /** The jobs already on the page, kept (dimmed) while the next ones load, so the list doesn't blink. */
 const waiting = (board: Board): Board => ({ ...board, loading: true, problem: "" });
 
-/** The page of jobs these filters ask for, newest first, and a way to ask again after a failure. */
-export function useBoard(filters: Filters): [Board, () => void] {
-  const key = apiParams(filters).toString();
+/** The page of jobs these filters ask for, newest first, or best match first for `mine`, and a way to ask again after a
+failure. */
+export function useBoard(filters: Filters, mine: Mine | null): [Board, () => void] {
+  const key = viewKey(filters, mine);
   const [current, setCurrent] = useState<{ key: string; board: Board }>(() => ({ key, board: remembered(key) ?? EMPTY }));
   const [attempt, setAttempt] = useState(0);
 
@@ -61,7 +66,8 @@ export function useBoard(filters: Filters): [Board, () => void] {
     }
     const controller = new AbortController();
     setCurrent((was) => ({ key, board: waiting(was.board) }));
-    api.jobs(new URLSearchParams(key), controller.signal).then(
+    const params = apiParams(filters);
+    (mine ? api.match(params, mine, controller.signal) : api.jobs(params, controller.signal)).then(
       (page) => {
         const board = { ...EMPTY, jobs: page.jobs, reading: page.reading, total: page.total_estimate, loading: false };
         keep(key, board);
@@ -73,7 +79,7 @@ export function useBoard(filters: Filters): [Board, () => void] {
       },
     );
     return () => controller.abort();
-  }, [key, attempt]);
+  }, [key, attempt]); // the key says everything about filters and mine
 
   const again = useCallback(() => setAttempt((n) => n + 1), []);
   return [current.key === key ? current.board : (remembered(key) ?? waiting(current.board)), again];
