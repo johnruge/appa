@@ -46,7 +46,7 @@ export type Job = {
 
 /** duties and asks are the posting's main points, short quotes; empty when it has no clear ones. posting_read is false
 while appa has only the job's title and its source's labels. The API also sends each tag's evidence and the sources. */
-export type JobDetail = Job & { posting_read?: boolean; duties?: string[]; asks?: string[] };
+export type JobDetail = Job & { posting_read?: boolean; duties?: string[]; asks?: string[]; more_points?: number };
 
 // How the server read the title query ("how we read your search").
 export type Reading = {

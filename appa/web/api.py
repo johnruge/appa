@@ -135,7 +135,7 @@ def counts(request: Request):
 
 
 _JOB = "SELECT {cols}, has_text, last_seen_at, last_checked_at FROM jobs WHERE id = %s AND public"
-_POINTS = "SELECT duties, asks FROM job_points WHERE job_id = %s"
+_POINTS = "SELECT duties, asks, more FROM job_points WHERE job_id = %s"
 _EVIDENCE = "SELECT tag, value, rule, snippet FROM job_evidence WHERE job_id = %s ORDER BY tag, rule"
 # Only sources whose jobs we may show are named. The sighting's own URL is never sent: it may be a list's.
 _SOURCES = """
@@ -179,6 +179,7 @@ def job(request: Request, id: str):
     out["posting_read"] = row["has_text"]  # false: the tags come from the title and the source's labels only
     out["duties"] = points["duties"] if points else []  # the posting's own words, cut short; see appa.tags.points
     out["asks"] = points["asks"] if points else []
+    out["more_points"] = points["more"] if points else 0  # how many others the posting has
     out["evidence"] = [{**e, "snippet": (e["snippet"] or "")[:MAX_SNIPPET]} for e in evidence]
     out["sources"] = sources
     return replies.cached(request, out, 60)

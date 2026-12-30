@@ -45,7 +45,7 @@ export function JobPage({ id }: { id: number | null }) {
 and Apply again after them. */
 export function Posting({ job }: { job: JobDetail }) {
   const link = job.closed ? null : safeLink(job.url);
-  const { duties = [], asks = [] } = job;
+  const { duties = [], asks = [], more_points: more = 0 } = job;
   const points = duties.length + asks.length > 0;
   const when = job.dropped_at ?? job.posted_at;
   const apply = link && (
@@ -89,7 +89,7 @@ export function Posting({ job }: { job: JobDetail }) {
       )}
       {apply && points && (
         <div className="end">
-          <span className="small">{`Opens ${host(link)}`}</span>
+          <span className="small">{more > 0 ? `${more} more ${more === 1 ? "point" : "points"} in the full posting on ${host(link)}` : `Opens ${host(link)}`}</span>
           {apply}
         </div>
       )}
