@@ -110,7 +110,7 @@ export function FilterBar({ filters: f, facets, places = [], total = null, set, 
     setOpen(null);
   };
   const choices = (kind: Kind) => <Choices kind={kind} f={f} facets={facets} places={places} set={set} />;
-  const everything = { ...DEFAULTS, q: f.q, levelWords: f.levelWords };
+  const everything = { ...DEFAULTS, q: f.q, levelWords: f.levelWords, match: f.match };
 
   return (
     <section className="filters" aria-label="Filters">
@@ -205,8 +205,8 @@ function Opener({ label, button, open, onClose, children }: { label: string; but
   );
 }
 
-/** A panel over the page: all the filters from the right, or on a phone one list from the bottom. */
-function Sheet({ title, full, onClose, foot, children }: {
+/** A panel over the page: all the filters (or a résumé) from the right, or on a phone one list from the bottom. */
+export function Sheet({ title, full, onClose, foot, children }: {
   title: string; full: boolean; onClose: () => void; foot: (done: () => void) => ReactNode; children: ReactNode;
 }) {
   const box = useRef<HTMLDialogElement>(null);

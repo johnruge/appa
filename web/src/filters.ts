@@ -40,6 +40,7 @@ export type Filters = {
   deadlineWithin: number | null;
   hideReposts: boolean;
   place: string[]; // "US-NY/New York", "US-CA": jobs in any of them (see places.ts)
+  match: boolean; // best match first, for someone who added a résumé; otherwise newest first
   page: number; // from 1; any change of filter goes back to 1
 };
 
@@ -58,6 +59,7 @@ export const DEFAULTS: Filters = {
   deadlineWithin: null,
   hideReposts: false,
   place: [],
+  match: false,
   page: 1,
 };
 
@@ -143,6 +145,7 @@ export function readFilters(search: string): Filters {
     hideReposts: flag(p.get("hide_reposts"), false),
     // older addresses named a state on its own: region=NY
     place: placeList([p.get("place"), p.has("region") && `US-${p.get("region")?.trim().toUpperCase()}`].filter(Boolean).join(",")),
+    match: p.get("sort") === "match",
     page: wholeNumber(p.get("page"), 1, MAX_PAGE) ?? 1,
   };
 }
@@ -182,6 +185,7 @@ function common(f: Filters): [string, string][] {
 export function addressQuery(f: Filters): string {
   const p = new URLSearchParams();
   if (f.q.trim()) p.set("q", f.q);
+  if (f.match) p.set("sort", "match");
   if (!sameLevels(f.levels, DEFAULT_LEVELS)) p.set("level", f.levels.length ? orderLevels(f.levels).join(",") : "all");
   for (const [name, value] of common(f)) if (name !== "q" && !(name === "window" && value === DEFAULT_WINDOW)) p.set(name, value);
   const text = p.toString();
@@ -208,5 +212,5 @@ export function toggle<T>(list: T[], value: T): T[] {
 
 /** True if a filter other than the title search differs from the default (so "Reset" is worth showing). */
 export function changed(f: Filters): boolean {
-  return addressQuery({ ...f, q: "", page: 1 }) !== "";
+  return addressQuery({ ...f, q: "", match: false, page: 1 }) !== "";
 }

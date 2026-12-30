@@ -12,7 +12,7 @@ describe("readFilters", () => {
       "?q=data+analyst&level=intern,mixed&window=3d&sponsorship=yes,unknown&citizenship=not_mentioned" +
         "&clearance=not_mentioned&workplace=remote&job_type=full_time&family=software,data_ml" +
         "&salary_min=60000&deadline_within=14&hide_reposts=1&level_words=0" +
-        "&place=US-NY/New%20York,US-CA",
+        "&place=US-NY/New%20York,US-CA&sort=match",
     );
     expect(f).toEqual({
       q: "data analyst",
@@ -29,6 +29,7 @@ describe("readFilters", () => {
       deadlineWithin: 14,
       hideReposts: true,
       place: ["US-NY/New York", "US-CA"],
+      match: true,
       page: 1,
     });
   });
