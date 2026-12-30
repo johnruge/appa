@@ -14,7 +14,7 @@ from datetime import date, datetime
 
 from appa.search.reading import MAX_CHARS
 
-LEVELS = ("new_grad", "entry", "intern", "mid", "senior", "unconfirmed", "mixed")
+LEVELS = ("new_grad", "entry", "intern", "unconfirmed", "mixed")  # the board keeps no other jobs (appa/tags/scope.py)
 SPONSORSHIP = ("yes", "no", "unknown")
 CITIZENSHIP = ("required", "not_mentioned")
 CLEARANCE = ("required", "preferred", "not_mentioned")
@@ -38,11 +38,11 @@ _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only (\d also t
 _MONTH = re.compile(r"[0-9]{4}-[0-9]{2}")
 _RANGE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})\.\.([0-9]{4}-[0-9]{2}-[0-9]{2})")
 _CODE = re.compile(r"[A-Za-z]{2}")  # ASCII letters, checked before uppercasing ("ſ".upper() is "S")
-# A place from the location filter: a country "US", a U.S. state "US-NY", or a city "US-NY/New York", "GB/London".
+# A place from the location filter: a U.S. state "US-NY" or a city "US-NY/New York". Every job is in the U.S.
 # City names are letters with spaces, dots, apostrophes and hyphens ("St. Louis", "Coeur d'Alene").
-_PLACE = re.compile(r"[A-Z]{2}(?:-[A-Z]{2})?(?:/[^\W\d_](?:[^\W\d_]|[ .'’-]){0,39})?")
+_PLACE = re.compile(r"US-[A-Z]{2}(?:/[^\W\d_](?:[^\W\d_]|[ .'’-]){0,39})?")
 MAX_PLACES = 10
-PLACE_HELP = 'place must be a country "US", a U.S. state "US-NY", or a city "US-NY/New York" or "GB/London"'
+PLACE_HELP = 'place must be a U.S. state "US-NY" or a city "US-NY/New York"'
 _WHOLE = re.compile(r"-?[0-9]{1,12}")
 _MAX_ID = 2**63 - 1
 
@@ -131,9 +131,8 @@ class Query:
     citizenship: tuple[str, ...] = ()
     clearance: tuple[str, ...] = ()
     workplace: tuple[str, ...] = ()
-    country: str | None = None  # ISO 3166 alpha-2, e.g. "US"
     region: str | None = None  # US state code, e.g. "NY"
-    place: tuple[str, ...] = ()  # jobs in any of these places ("US-NY/New York", "US-CA", "GB"); see _PLACE
+    place: tuple[str, ...] = ()  # jobs in any of these places ("US-NY/New York", "US-CA"); see _PLACE
     job_type: tuple[str, ...] = ()
     family: tuple[str, ...] = ()
     salary_min: int | None = None  # yearly; jobs whose posted range reaches it
@@ -193,13 +192,12 @@ class Query:
                 set_(self, name, d)
                 w = w[:7] if name == "month" else w
         set_(self, "window", w)
-        for name in ("country", "region"):
-            v = getattr(self, name) or None
-            if v is not None:
-                if not isinstance(v, str) or not _CODE.fullmatch(v.strip()):
-                    raise BadQuery(f"{name} must be a two-letter code")
-                v = v.strip().upper()
-            set_(self, name, v)
+        region = self.region or None
+        if region is not None:
+            if not isinstance(region, str) or not _CODE.fullmatch(region.strip()):
+                raise BadQuery("region must be a two-letter code")
+            region = region.strip().upper()
+        set_(self, "region", region)
         set_(self, "place", _places(self.place))
         set_(self, "salary_min", _int("salary_min", self.salary_min, 0, 10_000_000))
         set_(self, "deadline_within", _int("deadline_within", self.deadline_within, 0, 366))

@@ -9,11 +9,14 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections.abc import Callable
 from datetime import datetime
 
 from psycopg import Connection, sql
+from psycopg.types.json import Jsonb
 
 from appa import tags as tagger
+from appa.feeds import Detail
 from appa.sources.text import html_to_text
 
 log = logging.getLogger(__name__)
@@ -21,6 +24,7 @@ log = logging.getLogger(__name__)
 MAX_TEXT = 200_000
 MAX_SNIPPET = 300
 _HTML = re.compile(r"<\s*/?\s*[a-zA-Z][^>]*>|&lt;\s*/?\s*[a-zA-Z]")
+COUNT_ONLY = re.compile(r"^\s*(\d+\+?|multiple|various|several) locations?\s*$", re.I)  # "2 Locations" names no place
 _HIDDEN_LINE = re.compile(r"^\[HIDDEN-ON-PAGE\].*$", re.M)
 
 # The Tags fields stored as columns on jobs, in order.
@@ -57,8 +61,9 @@ def save_text(conn: Connection, job_id: int, text: str, now: datetime) -> bool:
     return row is not None
 
 
-def _hints(conn: Connection, job_id: int) -> dict[str, str]:
-    """The sources' own labels for a job, merged: boards (the employer's ATS) win over lists."""
+def hints(conn: Connection, job_id: int) -> dict[str, str]:
+    """The labels stated for a job, merged: the posting's own page wins, then boards (the employer's ATS), then
+    lists."""
     rows = conn.execute(
         """
         SELECT js.hints FROM job_sightings js JOIN sources s ON s.id = js.source_id
@@ -69,6 +74,9 @@ def _hints(conn: Connection, job_id: int) -> dict[str, str]:
     merged: dict[str, str] = {}
     for r in rows:
         merged.update({str(k): str(v) for k, v in (r["hints"] or {}).items()})
+    page = conn.execute("SELECT hints FROM job_pages WHERE job_id = %s", (job_id,)).fetchone()
+    if page:
+        merged.update({str(k): str(v) for k, v in page["hints"].items() if v})
     merged.pop("links", None)
     return merged
 
@@ -86,7 +94,7 @@ def tag_job(conn: Connection, job_id: int) -> None:
     text_row = conn.execute("SELECT text FROM job_text WHERE job_id = %s", (job_id,)).fetchone()
     text = text_row["text"] if text_row else ""
     posting = tagger.Posting(
-        title=job["title"], company=job["company"], location=job["location"], text=text, hints=_hints(conn, job_id)
+        title=job["title"], company=job["company"], location=job["location"], text=text, hints=hints(conn, job_id)
     )
     tags = tagger.tag(posting)
     values = [list(v) if isinstance(v := getattr(tags, c), tuple) else v for c in COLUMNS]
@@ -119,12 +127,32 @@ def tag_safely(conn: Connection, job_id: int) -> bool:
         return False
 
 
-def retag(conn: Connection, limit: int) -> int:
-    """Re-tag up to `limit` jobs whose tags came from older rules (open jobs first); returns how many."""
+def save_page(conn: Connection, job_id: int, detail: Detail, now: datetime) -> None:
+    """Store what the job's own page says beside its text. When the source's list only counts the job's places ("3
+    Locations"), the page's list of them becomes the job's location."""
+    conn.execute(
+        """
+        INSERT INTO job_pages (job_id, hints, location, read_at) VALUES (%s, %s, %s, %s)
+        ON CONFLICT (job_id) DO UPDATE
+          SET hints = EXCLUDED.hints, location = EXCLUDED.location, read_at = EXCLUDED.read_at
+        """,
+        (job_id, Jsonb(detail.hints or {}), (detail.location or "")[:500], now),
+    )
+    if detail.location:
+        conn.execute(
+            "UPDATE jobs SET location = %s WHERE id = %s AND location ~* %s",
+            (detail.location[:500], job_id, COUNT_ONLY.pattern),
+        )
+
+
+def retag(conn: Connection, limit: int, after: Callable[[int], object] = lambda job_id: None) -> int:
+    """Re-tag up to `limit` jobs whose tags came from older rules (open jobs first), calling `after` on each;
+    returns how many."""
     rows = conn.execute(
         """
         SELECT id FROM jobs WHERE tags_version < %s
-        ORDER BY (closed_at IS NULL) DESC, public DESC, id DESC LIMIT %s FOR UPDATE SKIP LOCKED
+        ORDER BY (closed_at IS NULL) DESC, (country IS DISTINCT FROM 'US') DESC, public DESC, id DESC
+        LIMIT %s FOR UPDATE SKIP LOCKED
         """,
         (tagger.VERSION, limit),
     ).fetchall()
@@ -132,6 +160,11 @@ def retag(conn: Connection, limit: int) -> int:
     for r in rows:
         if tag_safely(conn, r["id"]):
             done += 1
+            try:
+                with conn.transaction():
+                    after(r["id"])
+            except Exception as e:  # one odd job must not undo the batch
+                log.warning("after tagging job %s: %s", r["id"], type(e).__name__)
         else:  # don't pick the same broken job again until the rules change
             conn.execute("UPDATE jobs SET tags_version = %s WHERE id = %s", (tagger.VERSION, r["id"]))
     return done

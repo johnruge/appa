@@ -73,6 +73,7 @@ class Settings:
     check_batch: int = 50  # direct link checks per round
     check_every: timedelta = timedelta(days=7)
     retag_batch: int = 500
+    drop_batch: int = 1000  # jobs of levels appa doesn't keep that are dropped per pass
     points_batch: int = 2000  # postings whose main points are picked per pass (about half a second)
     points_rest: timedelta = timedelta(minutes=1)  # once every posting has its points, look for new ones this often
     words_every: timedelta = timedelta(minutes=10)  # appa.search.refresh_words at most this often

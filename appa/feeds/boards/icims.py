@@ -6,9 +6,11 @@ GET https://{slug}.icims.com/sitemap.xml lists every open job as
 <url><loc>https://{host}/jobs/{id}/{title-slug}/job</loc><lastmod>ISO</lastmod></url> (plus /jobs/intro).
 The sitemap has no company, location or text, so the title comes from the URL's title slug (URL-decoded,
 '-' -> ' ') and posted_at is the lastmod date (the posting's last update). The company name is read once
-per fetch from the first job page. Full text comes from describe(), one request to
+per fetch from the first job page. Text, places and country come from detail(), one request to
 https://{host}/jobs/{id}/job?in_iframe=1, whose <script type="application/ld+json"> holds a schema.org
-JobPosting (title, description, datePosted, employmentType, hiringOrganization, jobLocation).
+JobPosting (title, description, datePosted, employmentType, hiringOrganization, jobLocation). Each jobLocation
+has an addressCountry ("US"); a field the employer left empty says "UNAVAILABLE". Nothing in the sitemap says
+where a job is, so opts.us_only can't be applied to it.
 robots.txt allows /jobs/* (except referral/login/candidate/reminder) and points crawlers at the sitemap.
 A dead portal answers 404 "gone"; a closed job page answers 410. Large portals may serve a sitemap index,
 whose child sitemaps on the same host are followed (capped, with a pause between them).
@@ -27,7 +29,7 @@ import httpx
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_bytes, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -47,6 +49,7 @@ _TYPES = {
 }
 MAX_SITEMAPS = 50
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 PAUSE = 0.5
 
 
@@ -177,20 +180,29 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
+def _addresses(p: dict) -> list[list[str]]:
+    """[city, state, country] of each jobLocation, "" for a part the page doesn't state."""
+    locs = p.get("jobLocation")
+    got = [x.get("address") for x in (locs if isinstance(locs, list) else [locs]) if isinstance(x, dict)]
+    out = []
+    for a in got:
+        if isinstance(a, dict):
+            country = a.get("addressCountry")
+            country = country.get("name") if isinstance(country, dict) else country
+            parts = [str(x or "").strip() for x in (a.get("addressLocality"), a.get("addressRegion"), country)]
+            out.append(["" if x == "UNAVAILABLE" else x for x in parts])
+    return out
+
+
 def _place(p: dict) -> str:
     """'Pittsburgh, PA, US; ...' from jobLocation addresses."""
-    locs = p.get("jobLocation")
-    names = []
-    for loc in locs if isinstance(locs, list) else [locs]:
-        a = loc.get("address") if isinstance(loc, dict) else None
-        if isinstance(a, dict):
-            parts = [a.get(k) for k in ("addressLocality", "addressRegion", "addressCountry")]
-            names.append(", ".join(str(x) for x in parts if x and x != "UNAVAILABLE"))
+    names = [", ".join(x for x in a if x) for a in _addresses(p)]
     return "; ".join(dict.fromkeys(n for n in names if n))
 
 
-def describe(listing: Listing) -> str:
-    """The posting's text from its job page JSON-LD, with location, type and dates on top."""
+def detail(listing: Listing) -> Detail:
+    """The posting's text (with location, type and dates on top), country and places from its job page JSON-LD
+    (one request)."""
     p = urlparse(listing.url)
     slug, m = board_of(listing.url), _JOB_PATH.match(p.path)
     if not slug or not m:
@@ -199,22 +211,37 @@ def describe(listing: Listing) -> str:
     text, hidden = html_to_text(str(d.get("description") or ""))
     etype = d.get("employmentType")
     etype = ", ".join(map(str, etype)) if isinstance(etype, list) else str(etype or "")
+    etype = "" if etype == "OTHER" else _TYPES.get(etype, etype)
     org = d.get("hiringOrganization") if isinstance(d.get("hiringOrganization"), dict) else {}
+    place, remote = _place(d), "yes" if d.get("jobLocationType") == "TELECOMMUTE" else ""
     head = [
         f"{k}: {v}"
         for k, v in (
             ("Title", d.get("title")),
             ("Company", org.get("name")),
-            ("Location", _place(d)),
-            ("Remote", "yes" if d.get("jobLocationType") == "TELECOMMUTE" else ""),
-            ("Employment type", "" if etype == "OTHER" else _TYPES.get(etype, etype)),
+            ("Location", place),
+            ("Remote", remote),
+            ("Employment type", etype),
             ("Category", d.get("occupationalCategory")),
             ("Posted", str(d.get("datePosted") or "")[:10]),
             ("Valid through", str(d.get("validThrough") or "")[:10]),
         )
         if v
     ]
-    return ("\n".join(head) + "\n\n" + mark_hidden(text, hidden)).strip()[:MAX_DESC]
+    countries = dict.fromkeys(country.replace(",", "") for _, _, country in _addresses(d) if country)
+    hints = {"country": ", ".join(countries), "remote": remote, "employment_type": etype}
+    if len(place) > MAX_LOCATION:
+        place = place[: MAX_LOCATION + 1].rpartition("; ")[0]  # whole places only
+    return Detail(
+        text=("\n".join(head) + "\n\n" + mark_hidden(text, hidden)).strip()[:MAX_DESC],
+        hints={k: v for k, v in hints.items() if v},
+        location="" if place == listing.location else place,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's text from its job page (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -239,12 +266,13 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="careers-gdms",
         public_use="allowed",
         terms="Public use: allowed, "
         "an employer's own board on its ATS: show facts and link to the employer's posting. "
         "Public sitemap.xml (robots.txt points crawlers to it) and public job pages (robots allows /jobs/*); "
-        "one sitemap request plus one job page per fetch, and one job page per describe().",
+        "one sitemap request plus one job page per fetch, and one job page per detail().",
         hosts=("icims.com",),
     )
 )

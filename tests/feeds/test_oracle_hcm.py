@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from urllib.parse import parse_qs, urlparse
 
@@ -141,6 +142,48 @@ def test_describe_reads_details(feed_http, load_fixture):
     assert text.startswith("Leads development and begins architecting") and "<p>" not in text
     assert len(feed_http.calls) == 1
     assert parse_qs(urlparse(str(feed_http.calls[0].url)).query)["finder"] == ['ById;Id="349060",siteNumber=CX_45001']
+
+
+def test_countries_of_every_place(feed_http):
+    more = [{"Name": "Boston, MA, United States", "CountryCode": "US"}, {"Name": "France", "CountryCode": "FR"}]
+    many = [{"Name": f"Town {i}, Somewhere, United States", "CountryCode": "US"} for i in range(40)]
+    rows = [
+        {**_row(1), "PrimaryLocation": "Finland", "PrimaryLocationCountry": "FI", "secondaryLocations": more},
+        {**_row(2), "secondaryLocations": many},
+    ]
+    feed_http[("GET", SEARCH)] = _page(rows, total=2)
+    a, b = ora.fetch(SLUG, FeedOptions(queries=("a",), us_only=False))
+    assert a.hints["country"] == "FI, US, FR" and a.location == "Finland; Boston, MA, United States; France"
+    assert len(b.location) <= 500 and b.location.endswith(", United States")  # cut after a whole place
+
+
+def test_detail_states_country_and_places(feed_http, load_fixture):
+    data = json.loads(load_fixture("oracle_hcm_detail.json"))
+    data["items"][0] |= {
+        "JobSchedule": "Full time",
+        "WorkplaceType": "Hybrid",
+        "secondaryLocations": [{"Name": "Toronto, ON, Canada", "CountryCode": "CA"}],
+    }
+    feed_http[("GET", DETAILS)] = data
+    x = Listing(
+        company="Oracle",
+        title="SWE",
+        source_ref="CX_45001:349060",
+        location="Nashville, TN, United States",
+        url=f"{BASE}/hcmUI/CandidateExperience/en/sites/CX_45001/job/349060",
+    )
+    d = ora.detail(x)
+    assert d.hints == {
+        "country": "US, CA",
+        "remote": "hybrid",
+        "employment_type": "full_time",
+        "category": "Software Engineering",
+    }
+    assert d.location == "Nashville, TN, United States; Toronto, ON, Canada"
+    assert len(feed_http.calls) == 1 and d.text == ora.describe(x)
+    feed_http[("GET", DETAILS)] = load_fixture("oracle_hcm_detail.json")
+    assert ora.detail(x).location == ""  # the list already said it
+    assert ora.BOARD.detail is ora.detail
 
 
 def test_describe_flags_hidden_text(feed_http):

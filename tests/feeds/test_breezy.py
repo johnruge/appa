@@ -24,13 +24,38 @@ def test_reads_positions_with_hints(feed_http, load_fixture):
     assert intern.url == "https://ninjaholdings.breezy.hr/p/47d01a4dad9d-accounting-summer-intern"
     assert intern.ats == "breezy" and intern.ats_job_id == "47d01a4dad9d" and intern.posted_at == date(2026, 9, 9)
     assert intern.location == "Chicago, IL" and intern.hints["remote"] == "hybrid"
-    assert intern.hints["salary"] == "$20 – $25 / hour" and intern.hints["country"] == "United States"
+    assert intern.hints["salary"] == "$20 – $25 / hour" and intern.hints["country"] == "US"
     assert intern.hints["employment_type"] == "full_time" and intern.description == ""
     swe = next(x for x in out if x.title == "Software Engineer")
     assert swe.hints["remote"] == "yes" and swe.location == "Remote (Chicago, IL)"
     assert swe.source_ref == "6eb4151310bf-software-engineer"
     assert next(x for x in out if x.title == "Software Engineer Intern").hints["employment_type"] == "temporary"
     assert all(x.url.startswith("https://ninjaholdings.breezy.hr/p/") and not x.url.endswith("/json") for x in out)
+
+
+def _loc(name: str, code: str, country: str) -> dict:
+    """One location as Breezy lists it."""
+    return {"name": name, "country": {"id": code, "name": country}, "is_remote": False}
+
+
+def test_places_abroad_name_their_country(feed_http):
+    """Breezy writes "Raipur, IN" for India, which would read as Indiana."""
+    places = [
+        [_loc("Raipur, IN", "IN", "India")],
+        [_loc("Singapore, SG", "SG", "Singapore")],
+        [_loc("Calgary, AB", "CA", "Canada"), _loc("Austin, TX", "US", "United States")],
+        [_loc("Fishers, IN", "US", "United States")],
+    ]
+    feed_http[API] = [
+        {"id": f"a{i}", "name": "SWE", "url": f"https://ninjaholdings.breezy.hr/p/a{i}-swe", "locations": locs}
+        for i, locs in enumerate(places)
+    ]
+    assert [(x.location, x.hints["country"]) for x in feed.fetch("ninjaholdings")] == [
+        ("Raipur, India", "IN"),
+        ("Singapore", "SG"),
+        ("Calgary, AB, Canada; Austin, TX", "CA, US"),
+        ("Fishers, IN", "US"),
+    ]
 
 
 def test_since_cap_and_malformed_rows(feed_http, load_fixture):
@@ -80,6 +105,17 @@ def test_describe_reads_job_posting(feed_http, load_fixture):
     text = feed.describe(_listing(PAGE + "/apply?source=x"))
     assert str(feed_http.calls[0].url) == PAGE  # rebuilt, query dropped
     assert text.startswith("Why Vagaro?") and "C#, ASP.NET Core" in text and "<p>" not in text
+
+
+def test_detail_gives_the_country_of_a_one_place_job(feed_http, load_fixture):
+    html = load_fixture("breezy_posting.html").decode()
+    feed_http[PAGE] = html
+    got = feed.detail(_listing(PAGE))
+    assert got.hints == {"country": "US"} and got.text == feed.describe(_listing(PAGE))
+    assert feed.BOARD.detail is feed.detail
+    # the data covers only the first of several places, so it can't speak for the job
+    feed_http[PAGE] = html + '<li class="location"><i class="fa"></i><span>San Jose, CA / Penang, MY</span></li>'
+    assert feed.detail(_listing(PAGE)).hints == {}
 
 
 def test_describe_flags_hidden_text_and_handles_missing(feed_http):

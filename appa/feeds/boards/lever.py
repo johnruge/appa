@@ -7,7 +7,8 @@ skip/limit. Lever documents it for building job sites (github.com/lever/postings
 live on a separate host with the same schema (appa/feeds/boards/lever_eu.py reuses this module).
 
 What a Listing gets: posted_at from createdAt; hints employment_type (from commitment), remote (from
-workplaceType), country, salary (salaryRange) and category (department or team).
+workplaceType), country, salary (salaryRange) and category (department or team). `country` is the main
+place's only, so the countries the other places name are added to it. The API can't filter by country.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from appa.core.ats_urls import parse_url
 from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
 from appa.sources.http import get_json
 from appa.sources.text import html_to_text, mark_hidden
+from appa.tags import place
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +84,22 @@ def _salary(s) -> str:
     return " ".join(str(x) for x in (rng, s.get("currency"), s.get("interval")) if x)
 
 
+def _places(j: dict) -> list[str]:
+    """Every place the posting lists, its main one first."""
+    cat = j.get("categories") if isinstance(j.get("categories"), dict) else {}
+    every = cat.get("allLocations") if isinstance(cat.get("allLocations"), list) else []
+    return list(dict.fromkeys(" ".join(str(x).split()) for x in (cat.get("location"), *every) if x))
+
+
+def _country(j: dict) -> str:
+    """Every country the posting is in. Lever's `country` covers the main place alone ("GB" for "London;
+    New York, NY"), so the countries the other places name are added."""
+    if not j.get("country"):
+        return ""
+    others = [place.country_region(x, "")[0] for x in _places(j)[1:]]
+    return ", ".join(dict.fromkeys(c for c in (str(j["country"]), *others) if c))
+
+
 def _hints(j: dict) -> dict[str, str]:
     """The facts the posting states, under HINT_KEYS names."""
     cat = j.get("categories") if isinstance(j.get("categories"), dict) else {}
@@ -90,7 +108,7 @@ def _hints(j: dict) -> dict[str, str]:
         "employment_type": _TYPES.get(commitment.lower().strip(), ""),
         "level": "intern" if "intern" in commitment.lower() else "",
         "remote": _REMOTE.get(str(j.get("workplaceType") or "").lower(), ""),
-        "country": str(j.get("country") or ""),
+        "country": _country(j),
         "salary": _salary(j.get("salaryRange")),
         "category": str(cat.get("department") or cat.get("team") or ""),
     }
@@ -114,10 +132,13 @@ def _description(j: dict) -> str:
 
 
 def _location(j: dict) -> str:
-    """All of the posting's locations, joined, else its primary location."""
-    cat = j.get("categories") if isinstance(j.get("categories"), dict) else {}
-    every = [str(x) for x in cat.get("allLocations") or [] if x]
-    return "; ".join(every) or str(cat.get("location") or "")
+    """All of the posting's places, joined. A main place in the US that doesn't say so ("Remote") gets it, unless it
+    names an area ("Remote - EMEA")."""
+    places = _places(j)
+    in_us = str(j.get("country") or "").upper() == "US"
+    if places and in_us and not place.AREA_WORDS.search(places[0]) and not place.places(places[0], ""):
+        places[0] += ", United States"
+    return "; ".join(places)
 
 
 def _listing(j: dict, slug: str, site: Site) -> Listing:

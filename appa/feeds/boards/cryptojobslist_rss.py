@@ -9,8 +9,8 @@ HTML posting in description, which starts with a 'Tags:' paragraph of category l
 
 The board's "slug" is "all" (every posting) or a tag such as "engineering", which keeps only postings carrying
 that tag. The job page's link slug is the posting's identity. With opts.us_only, postings whose location names
-no US place and that aren't remote are dropped; postings with no location are kept. The site's pages sit
-behind a bot challenge and its terms page can't be read automatically, so only the feed is used.
+no US place are dropped, unless they're remote with no country named; postings with no location are kept. The
+site's pages sit behind a bot challenge and its terms page can't be read automatically, so only the feed is used.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from urllib.parse import urlparse
 
 from defusedxml import ElementTree as ET
 
+from appa.core.locations import outside_us
 from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
 from appa.sources.http import get_bytes
 from appa.sources.text import html_to_text, mark_hidden
@@ -49,6 +50,7 @@ _STATES = (
 )
 _CITIES = "nyc|san francisco|bay area|silicon valley|chicago|boston|seattle|los angeles|austin|miami|denver|atlanta"
 _US = re.compile(rf"united states|\busa?\b|u\.s\.|\bamericas?\b|{_STATES}|{_CITIES}", re.I)
+_SAYS_US = re.compile(r"(?i:united states|\busa\b|u\.s\.)|\bUS\b")  # the country itself, not a U.S. place
 _STATE_CODE = re.compile(
     r",\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|"
     r"S[CD]|T[NX]|UT|V[AT]|W[AIVY])\b"
@@ -106,9 +108,14 @@ def _hints(tags: list[str], location: str, raw: str) -> dict[str, str]:
         "level": next((_LEVELS[t] for t in tags if t in _LEVELS), ""),
         "employment_type": next((_TYPES[t] for t in tags if t in _TYPES), ""),
         "category": ", ".join(t for t in tags if t not in _NOT_CATEGORY),
-        "country": "US" if re.search(r"united states|\busa\b|u\.s\.", location, re.I) else "",
+        "country": "US" if _SAYS_US.search(location) else "",
         "links": _links(raw),
     }
+
+
+def _short(location: str) -> str:
+    """The location cut to a Listing's 500 characters, at a whole place (some postings list 40 cities)."""
+    return location if len(location) <= 500 else location[:500].rpartition(";")[0] or location[:500]
 
 
 def _listing(item) -> tuple[Listing, list[str]]:
@@ -122,7 +129,7 @@ def _listing(item) -> tuple[Listing, list[str]]:
     raw = get("description")
     tags, body = _split(raw)
     text, hidden = html_to_text(body)
-    location = get(f"{MEDIA}location")
+    location = _short(get(f"{MEDIA}location"))
     return Listing(
         company=get(f"{DC}creator"),
         title=get("title"),
@@ -137,8 +144,10 @@ def _listing(item) -> tuple[Listing, list[str]]:
 
 
 def _us_ok(x: Listing) -> bool:
-    """True unless the posting names only non-US places and isn't remote."""
+    """True unless the posting names only non-US places ("London", "Remote - Canada")."""
     loc = x.location
+    if outside_us(loc):
+        return False
     return not loc or x.hints.get("remote") == "yes" or any(r.search(loc) for r in (_US, _STATE_CODE, _OPEN))
 
 

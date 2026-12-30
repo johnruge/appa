@@ -179,10 +179,8 @@ def _filters(query: Query, reading: Reading, fuzzy: bool) -> tuple[_Where, dict[
         if name != "levels" and values:
             (own[column] if column in own else w).add("{c} = ANY(%s)", list(values), c=column)
     # Where: a job counts in every place it lists ("SF; New York" is in both cities and both states).
-    if query.region:  # a U.S. state; country is then the U.S. whatever it says
+    if query.region:
         w.add("places @> %s::text[]", [f"US-{query.region}"])
-    elif query.country:
-        w.add("places @> %s::text[]", [query.country])
     if query.place:
         w.add("places && %s::text[]", list(query.place))
     if query.salary_min is not None:

@@ -79,15 +79,24 @@ def _locations(p: dict) -> list[str]:
     return names or [n for n in [_name(p.get("location"))] if n]
 
 
-def _hints(p: dict, locations: list[str]) -> dict[str, str]:
+def _countries(p: dict) -> list[str]:
+    """The countries in the post's own location names, which Gem writes as "Austin, United States", "United States"
+    or "United States - Remote". Office names ("Austin, TX", "HQ") are the company's labels, so they aren't read, and
+    neither is a two-letter end, which may be a state."""
+    offices = [o for o in p.get("offices") or [] if isinstance(o, dict)]
+    names = [_name(p.get("location"))] + [_name(o.get("location")) for o in offices]
+    found = dict.fromkeys(n.split(",")[-1].split(" - ")[0].strip() for n in names)
+    return [c for c in found if c and c.lower() != "remote" and (c == "US" or not re.fullmatch(r"[A-Z]{2}", c))]
+
+
+def _hints(p: dict) -> dict[str, str]:
     """The facts the post states, under HINT_KEYS names."""
     etype = str(p.get("employment_type") or "")
-    countries = dict.fromkeys(n.split(",")[-1].split(" - ")[0].strip() for n in locations)
     return {
         "remote": _REMOTE.get(str(p.get("location_type") or ""), ""),
         "employment_type": _TYPES.get(etype, etype),
         "level": "intern" if etype == "intern" else "",
-        "country": ", ".join(c for c in countries if c),
+        "country": ", ".join(_countries(p)),
         "category": ", ".join(n for n in map(_name, p.get("departments") or []) if n),
     }
 
@@ -106,18 +115,17 @@ def _listing(p: dict, slug: str) -> Listing:
     url = str(p.get("absolute_url") or "")
     if board_of(url) != slug:
         raise ValueError("posting link is not on this jobs.gem.com board")
-    locations = _locations(p)
     return Listing(
         company=_company(slug),
         title=str(p.get("title") or ""),
         url=url,
-        location="; ".join(locations)[:500],
+        location="; ".join(_locations(p))[:500],
         posted_at=_day(p.get("first_published_at") or p.get("created_at")),
         description=_description(p),
         ats="gem_ats",
         ats_job_id=pid,
         source_ref=pid,
-        hints=_hints(p, locations),
+        hints=_hints(p),
     )
 
 

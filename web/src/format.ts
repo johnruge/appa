@@ -127,10 +127,10 @@ export function todayInNewYork(now: Date = new Date()): string {
   return now.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 }
 
-/** Where the job is: its location text, else region and country. */
+/** Where the job is: its location text, else its state, else the country. */
 export function place(job: Pick<Job, "location" | "region" | "country">): string {
   if (job.location?.trim()) return job.location.trim();
-  return [job.region, job.country].filter(Boolean).join(", ");
+  return job.region ?? (job.country === "US" ? "United States" : "");
 }
 
 /** A job's level for a list row; "" for unconfirmed, since nothing was said. */

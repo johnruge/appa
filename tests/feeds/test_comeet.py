@@ -51,6 +51,7 @@ def test_reads_positions_with_hints_and_descriptions(feed_http, load_fixture):
     by_id = {x.source_ref: x for x in out}
     assert by_id["1F.05A"].hints["remote"] == "yes" and by_id["1F.05A"].location == "US Remote"
     assert by_id["F8.665"].hints["remote"] == "hybrid" and by_id["F8.665"].hints["country"] == "US"
+    assert by_id["F8.665"].location == "New York City, US"
     assert by_id["94.473"].hints["level"] == "entry" and by_id["C4.471"].hints["level"] == "senior"
     assert all(x.url.startswith("https://www.comeet.com/jobs/team8/61.003/") for x in out)
 
@@ -72,6 +73,28 @@ def test_skips_internal_malformed_and_duplicate_rows(feed_http):
     out = feed.fetch("acme:ab.123", FeedOptions(since=date(2026, 1, 1)))
     assert [x.source_ref for x in out] == ["01.001", "E3.D6C-27.40D"]
     assert str(feed_http.calls[0].url) == "https://www.comeet.com/jobs/acme/AB.123"  # uid canonicalised
+
+
+@pytest.mark.parametrize(
+    "loc,workplace,shown,country",
+    [
+        # real locations from pinnaclehomecare, kaltura and team8: the name often leaves out the state
+        (("Golden Gate (Naples Branch)", "Golden Gate", "FL", "US"), "Hybrid", "Golden Gate, FL, US", "US"),
+        (("New York", "New York", "NY", "US"), "Hybrid", "New York, NY, US", "US"),
+        (("Oldsmar (Home Office)", "Oldsmar", "FL", "US"), "Remote", "Remote (Oldsmar, FL, US)", "US"),
+        (("United States", "Remote", "NY", "US"), "Remote", "Remote (United States)", "US"),
+        (("United States", "New York", "NY", "US"), "Remote", "Remote (United States)", "US"),
+        (("New York City, US", "New York", "NY", "US"), "Hybrid", "New York City, US", "US"),
+        (("Israel", "Bnei Brak", "Tel Aviv District", "IL"), "Hybrid", "Israel", "IL"),  # never "..., IL"
+        (("EMEA", None, None, ""), "Hybrid", "EMEA", None),
+    ],
+)
+def test_location_and_country(feed_http, loc, workplace, shown, country):
+    where = dict(zip(("name", "city", "state", "country"), loc, strict=True))
+    page = _page([_pos("01.001", location=where, workplace_type=workplace)])
+    feed_http["https://www.comeet.com/jobs/acme/AB.123"] = page
+    [x] = feed.fetch("acme:AB.123")
+    assert x.location == shown and x.hints.get("country") == country
 
 
 def test_max_results_and_hidden_text(feed_http):

@@ -5,10 +5,13 @@ A board slug is "company:domain" (e.g. netflix:netflix.com): the eightfold.ai su
 query parameter every Eightfold page and API call carries. Tenants run one of two APIs: the older
 /api/apply/v2/jobs, or the newer /api/pcsx/search (the old one answers 403 there), so fetch tries the old
 one and switches. Pages hold 10 rows; appa runs one search per opts.queries, newest first, filtered to the
-United States with opts.us_only, and caps pages. Search rows carry no description: describe() reads one
-posting's text from the detail endpoint. Listing links point at {company}.eightfold.ai/careers/job/{id},
-which redirects to the company's own careers domain; the row's canonicalPositionUrl (that custom-domain link)
-goes in hints["links"] so the two copies can be matched. The country hint is "US" for every US spelling.
+United States with opts.us_only, and caps pages. The location search matches every place a job is in (Netflix's
+Los Angeles, Vancouver and Los Gatos job is returned for Canada too). Each place ends in its country ("Los
+Gatos,California,United States of America"; PCSX adds "Santa Clara, CA, US"). Search rows carry no description:
+detail() reads one posting's text and places from the detail endpoint. Listing links point at
+{company}.eightfold.ai/careers/job/{id}, which redirects to the company's own careers domain; the row's
+canonicalPositionUrl (that custom-domain link) goes in hints["links"] so the two copies can be matched. The country
+hint is "US" for every US spelling.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import time
 from datetime import UTC, date, datetime
 from urllib.parse import parse_qs, quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_json
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -39,6 +42,7 @@ _PATHS = ("/careers", "/api/apply", "/api/pcsx")
 _REMOTE = {"remote": "yes", "remote_local": "yes", "remote_global": "yes", "hybrid": "hybrid"}
 # v2 rows spell the US several ways and PCSX rows say "US"; the country hint always says "US"
 _US = {"united states of america", "united states", "usa", "us", "u.s.", "u.s.a."}
+_NOT_A_COUNTRY = re.compile(r"\b(?:remote|hybrid|virtual|home|flexible|anywhere|multiple|various|locations?)\b", re.I)
 
 
 def parse_slug(slug: str) -> tuple[str, str]:
@@ -125,13 +129,20 @@ def _company_name(domain: str) -> str:
 
 
 def _countries(locs: list[str]) -> str:
-    """The country part of each location ("City, State, Country"), deduped, comma separated."""
+    """The country part of each location ("City, State, Country"), deduped, comma separated, the US first (a Listing
+    cuts a long hint). A place that ends in "Remote" or the like names no country, and "San Jose, CA" may end in a
+    state: its text says which."""
     out: list[str] = []
     for loc in locs:
         c = str(loc).rsplit(",", 1)[-1].strip()
+        if _NOT_A_COUNTRY.search(c):
+            continue
         c = "US" if c.lower() in _US else c
+        if c != "US" and re.fullmatch(r"[A-Z]{2}", c) and str(loc).count(",") < 2:
+            continue
         if c and c not in out:
             out.append(c)
+    out.sort(key=lambda c: c != "US")
     return ", ".join(out)[:300]
 
 
@@ -147,6 +158,20 @@ def _canonical(row: dict, pid: str) -> str:
     return url[:500] if ok else ""
 
 
+def _where(row: dict) -> tuple[str, str, str]:
+    """(places joined with "; ", countries, remote hint) of a search row or a detail record, either API's shape."""
+
+    def texts(key: str) -> list[str]:
+        """The non-empty strings of a list field."""
+        v = row.get(key)
+        return [str(x) for x in v if x] if isinstance(v, list) else []
+
+    locs = texts("locations")
+    work = str(row.get("workLocationOption") or row.get("work_location_option") or "").strip().lower()
+    place = "; ".join(locs)[:500] or str(row.get("location") or "")[:500]
+    return place, _countries(texts("standardizedLocations")) or _countries(locs or [place]), _REMOTE.get(work, "")
+
+
 def _listing(row: dict, company: str, domain: str, name: str, pcsx: bool) -> Listing | None:
     """A Listing from one search row (either API's shape), or None if it's malformed."""
     if not isinstance(row, dict):
@@ -154,17 +179,11 @@ def _listing(row: dict, company: str, domain: str, name: str, pcsx: bool) -> Lis
     pid, title = str(row.get("id") or ""), str(row.get("name") or row.get("posting_name") or "")
     if not (_ID.match(pid) and title.strip()):
         return None
-    locs = [str(x) for x in (row.get("locations") or []) if x] if isinstance(row.get("locations"), list) else []
-    std = (
-        [str(x) for x in (row.get("standardizedLocations") or []) if x]
-        if isinstance(row.get("standardizedLocations"), list)
-        else []
-    )
-    work = str(row.get("workLocationOption" if pcsx else "work_location_option") or "").strip().lower()
+    place, country, remote = _where(row)
     hints = {
-        "remote": _REMOTE.get(work, ""),
+        "remote": remote,
         "category": str(row.get("department") or ""),
-        "country": _countries(std or locs),
+        "country": country,
         "links": _canonical(row, pid),
     }
     posted = _day(row.get("postedTs") or row.get("creationTs")) if pcsx else _day(row.get("t_create"))
@@ -173,7 +192,7 @@ def _listing(row: dict, company: str, domain: str, name: str, pcsx: bool) -> Lis
             company=name,
             title=title,
             url=_job_url(company, domain, pid),
-            location="; ".join(locs)[:500] or str(row.get("location") or "")[:500],
+            location=place,
             posted_at=posted,
             ats="eightfold",
             ats_job_id=pid,
@@ -246,8 +265,9 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out[: opts.max_results]
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text, from Eightfold's position detail endpoint (one request, two on new-API tenants)."""
+def detail(listing: Listing) -> Detail:
+    """The posting's text, places and countries, from Eightfold's position detail endpoint (one request, two on
+    new-API tenants)."""
     got = _parts(listing.url)
     if not got or len(got[2]) != 3 or got[2][:2] != ["careers", "job"] or not _ID.match(got[2][2]):
         raise ValueError("not an Eightfold posting link")
@@ -255,17 +275,26 @@ def describe(listing: Listing) -> str:
     pid = segs[2]
     try:
         data = _get(f"{_base(company)}/api/apply/v2/jobs/{quote(pid, safe='')}", {"domain": domain})
-        raw = str((data or {}).get("job_description") or "") if isinstance(data, dict) else ""
+        info, text_key = data, "job_description"
     except Exception as e:
         if not _forbidden(e):
             raise
         data = _get(f"{_base(company)}/api/pcsx/position_details", {"position_id": pid, "domain": domain})
-        info = data.get("data") if isinstance(data, dict) else None
-        raw = str((info or {}).get("jobDescription") or "") if isinstance(info, dict) else ""
-    if not raw:
-        return ""
-    text, hidden = html_to_text(raw)
-    return mark_hidden(text, hidden)[:MAX_DESC]
+        info, text_key = data.get("data") if isinstance(data, dict) else None, "jobDescription"
+    if not isinstance(info, dict):
+        return Detail()
+    raw = str(info.get(text_key) or "")
+    place, country, remote = _where(info)
+    return Detail(
+        text=mark_hidden(*html_to_text(raw))[:MAX_DESC] if raw else "",
+        hints={k: v for k, v in (("country", country), ("remote", remote)) if v},
+        location="" if " ".join(place.split()) == listing.location else place,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text (see detail)."""
+    return detail(listing).text
 
 
 BOARD = register_board(
@@ -274,6 +303,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="netflix:netflix.com",
         public_use="allowed",
         terms="Public use: allowed, "

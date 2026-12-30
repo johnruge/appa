@@ -8,7 +8,7 @@ from datetime import date
 import httpx
 import pytest
 
-from appa.feeds import FeedOptions, Listing
+from appa.feeds import Detail, FeedOptions, Listing
 from appa.feeds.boards import phenom as ph
 
 MA = "https://careers.mastercard.com"
@@ -49,7 +49,7 @@ def test_parses_fixture(feed_http, load_fixture):
     assert lead.url == "https://careers.mastercard.com/us/en/job/R-294206"
     assert lead.ats == "phenom" and lead.ats_job_id == "R-294206" and lead.source_ref == "MASRUSR294206EXTERNALENUS"
     assert lead.posted_at == date(2026, 10, 27) and lead.description == ""
-    assert lead.location == "O Fallon, United States of America, 63368-7263"
+    assert lead.location == "O Fallon, Missouri, United States of America"  # cityStateCountry, not the postcode text
     assert lead.hints == {
         "category": "Engineering",
         "country": "United States of America",
@@ -62,9 +62,60 @@ def test_parses_fixture(feed_http, load_fixture):
     body = json.loads(posts[0].content)
     assert body["refNum"] == "MASRUS" and body["lang"] == "en_us" and body["country"] == "us"
     assert body["keywords"] == "software engineer" and body["from"] == 0 and body["size"] == ph.PAGE
-    assert body["selected_fields"] == {"country": ["United States of America"]}
+    assert body["selected_fields"] == {"country": list(ph.US_NAMES)} and body["all_fields"] == ["country"]
     assert posts[0].headers["content-type"] == "application/json"
     assert ph.board_of(lead.url) == SLUG
+
+
+def _with_countries(rows: list, total: int, counts: dict) -> dict:
+    """A reply that carries the site's country filter: {country: jobs}."""
+    r = _reply(rows, total)
+    r["refineSearch"]["data"]["aggregations"] = [{"field": "country", "value": counts}]
+    return r
+
+
+def _hpe(i: int, country: str, *places: str, **more) -> dict:
+    """A row shaped like careers.hpe.com's: places are "City, State, postcode", with no country."""
+    return {**_row(i), "country": country, "multi_location": list(places), "location": places[0], **more}
+
+
+def test_countries_of_every_place(feed_http, load_fixture, monkeypatch):
+    _site(feed_http, load_fixture)
+    rows = [
+        {**_row(1), "multi_location": ["Atlanta, Georgia, United States of America", "Seoul, Korea, Republic of"]},
+        _hpe(2, "India", "Bengaluru, Karnātaka, 560048", "Westford, Massachusetts, 01886"),
+        _hpe(3, "United States of America", "Remote", cityStateCountry="United States of America"),
+    ]
+    counts = {"United States of America": 3, "Georgia": 1, "India": 1, "Korea, Republic of": 1, "United States": 0}
+    _replies(monkeypatch, [_with_countries(rows, 3, counts)])
+    a, b, c = ph.fetch(SLUG, FeedOptions(queries=("a",)))
+    assert a.hints["country"] == "United States of America, Republic of Korea"  # not Georgia, the country
+    # every result is in the U.S. by the site's own count, so the India row has a place there too
+    assert b.hints["country"] == "United States of America, India"
+    assert c.location == "Remote"  # the longer text would lose the word
+    # when the count doesn't show the filter was applied, a row's country is only what the row says
+    _replies(monkeypatch, [_with_countries(rows, 3, counts | {"United States of America": 2})])
+    assert ph.fetch(SLUG, FeedOptions(queries=("a",)))[1].hints["country"] == "India"
+    _replies(monkeypatch, [_with_countries(rows, 3, counts)])
+    assert ph.fetch(SLUG, FeedOptions(queries=("a",), us_only=False))[1].hints["country"] == "India"
+
+
+def test_a_job_in_many_countries_keeps_the_us(feed_http, load_fixture, monkeypatch):
+    _site(feed_http, load_fixture)
+    abroad = [f"Some Long Country Name {i}" for i in range(30)]
+    row = _hpe(1, abroad[0], *[f"City {i}, State, {c}" for i, c in enumerate(abroad)])
+    counts = {"United States of America": 1} | dict.fromkeys(abroad, 1)
+    _replies(monkeypatch, [_with_countries([row], 1, counts)])
+    (x,) = ph.fetch(SLUG, FeedOptions(queries=("a",)))
+    assert len(x.hints["country"]) == 300 and x.hints["country"].startswith("United States of America, Some Long")
+
+
+def test_workplace_field(feed_http, load_fixture, monkeypatch):
+    _site(feed_http, load_fixture)
+    rows = [{**_row(1), "RemoteType": "Remote"}, {**_row(2), "RemoteType": "Hybrid"}, {**_row(3), "remote": "No"}]
+    _replies(monkeypatch, [_reply(rows, 3)])
+    out = ph.fetch(SLUG, FeedOptions(queries=("a",)))
+    assert [x.hints.get("remote") for x in out] == ["yes", "hybrid", None]  # HPE says "No" on hybrid jobs
 
 
 def _replies(monkeypatch, replies: list) -> list[dict]:
@@ -165,6 +216,59 @@ def test_describe_reads_embedded_job(feed_http):
     assert ph.describe(Listing(company="M", title="T", url=f"{MA}/us/en/job/R-1")) == ""
     with pytest.raises(ValueError):
         ph.describe(Listing(company="M", title="T", url="https://example.com/about"))
+
+
+def test_detail_reads_every_place(feed_http):
+    job = {
+        "description": "<p>Build systems.</p>",
+        "country": "United States of America",
+        "location": "Westford, Massachusetts, 01886",
+        "cityStateCountry": "Westford, Massachusetts, United States of America",
+        "type": "Full time",
+        "remote": "No",
+        "multi_location": [
+            {
+                "country": "United States of America",
+                "location": "Westford, Massachusetts, 01886",
+                "cityStateCountry": "Westford, Massachusetts, United States of America",
+            },
+            {
+                "country": "India",
+                "location": "Bengaluru, Karnātaka, 560048",
+                "cityStateCountry": "Bengaluru, Karnātaka, India",
+            },
+        ],
+    }
+    url = "https://careers.hpe.com/us/en/job/1215856"
+    feed_http[("GET", url)] = f"<script>phApp.ddo = {json.dumps({'jobDetail': {'data': {'job': job}}})};</script>"
+    x = Listing(company="HPE", title="Software Engineer", url=url, location="Westford, Massachusetts, 01886")
+    d = ph.detail(x)
+    assert d.text == "Build systems." == ph.describe(x)
+    assert d.hints == {"country": "United States of America, India", "employment_type": "full_time"}
+    assert d.location == "Westford, Massachusetts, United States of America; Bengaluru, Karnātaka, India"
+    assert ph.detail(x.model_copy(update={"location": d.location})).location == ""  # nothing to add
+    assert len(feed_http.calls) == 3 and ph.BOARD.detail is ph.detail
+    feed_http[("GET", url)] = "<html>no data</html>"
+    assert ph.detail(x) == Detail()
+
+
+@pytest.mark.parametrize(
+    "country,places,hint",
+    [
+        # the page's country is the first place's; a place without one may be the U.S. one the list's filter found
+        ("India", ["Pune", "Westford, Massachusetts, 01886"], None),
+        ("India", [{"country": "India", "location": "Pune"}, {"location": "Westford"}], None),
+        ("United States", ["Austin", "Pune"], "United States"),
+        ("India", ["Pune"], "India"),
+        ("India", None, "India"),
+    ],
+)
+def test_detail_claims_no_country_it_cant_cover(feed_http, country, places, hint):
+    url = "https://careers.hpe.com/us/en/job/1"
+    job = {"description": "<p>x</p>", "country": country, "location": "Pune", "multi_location": places}
+    feed_http[("GET", url)] = f"<script>phApp.ddo = {json.dumps({'jobDetail': {'data': {'job': job}}})};</script>"
+    d = ph.detail(Listing(company="HPE", title="SWE", url=url))
+    assert d.hints.get("country") == hint and "Pune" in d.location
 
 
 @pytest.mark.parametrize(

@@ -1,9 +1,10 @@
 """Recruitee job boards, through the public Careers Site API (no key).
 
 GET https://{slug}.recruitee.com/api/offers/ returns every published offer on a company's board in one
-response, with the description and requirements HTML, locations, salary, remote/hybrid flags and the
-human posting link (careers_url, which may be on the company's own domain). Recruitee documents this API
-for showing a company's jobs on other sites (docs.recruitee.com, "Intro to Careers Site API").
+response, with the description and requirements HTML, locations (each with a city, state, country and
+country_code), salary, remote/hybrid flags and the human posting link (careers_url, which may be on the
+company's own domain). Recruitee documents this API for showing a company's jobs on other sites
+(docs.recruitee.com, "Intro to Careers Site API").
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ _TYPES = {
     "traineeship": "internship",
 }
 MAX_DESC = 100_000
+MAX_LOCATION = 480  # a Listing's location holds 500, and "Remote (...)" goes around it
 
 
 def _check(slug: str) -> str:
@@ -81,23 +83,39 @@ def _day(v) -> date | None:
         return None
 
 
+def _country(d: dict) -> str:
+    """The two-letter country code of an offer or one of its locations, else the country's name."""
+    return str(d.get("country_code") or d.get("country") or "").strip().replace(",", "")
+
+
+def _place(loc: dict) -> str:
+    """'Hollywood, Florida, United States'. A location that covers a whole country has the country as its city
+    and some state beside it ("United States", "Florida"), so only the country is kept."""
+    city, state, country = (str(loc.get(k) or "").strip() for k in ("city", "state", "country"))
+    if country and city == country:
+        return country
+    if state in (city, country) and _country(loc) != "US":
+        state = ""  # "Dubai", not "Dubai, Dubai"; but "New York, New York" is a city and its state
+    return ", ".join(b for b in (city, state, country) if b)
+
+
+def _join(places: list[str]) -> str:
+    """Places with "; " between them, cut after a whole place when there are too many to show."""
+    text = "; ".join(places)
+    return text if len(text) <= MAX_LOCATION else text[: MAX_LOCATION + 1].rpartition("; ")[0]
+
+
 def _location(o: dict) -> tuple[str, list[str]]:
-    """(location text, country names) from the offer's locations list, falling back to its location field."""
-    parts, countries = [], []
-    for loc in o.get("locations") or []:
-        if not isinstance(loc, dict):
-            continue
-        bits = [loc.get(k) for k in ("city", "state", "country") if loc.get(k)]
-        if bits:
-            parts.append(", ".join(dict.fromkeys(str(b) for b in bits)))
-        if loc.get("country") and loc["country"] not in countries:
-            countries.append(str(loc["country"]))
-    text = "; ".join(parts) or str(o.get("location") or "")
+    """(location text, country codes) from the offer's locations list, falling back to its location field. A long
+    list ("100% remote, worldwide" can name 60 countries) is cut, so U.S. places go first."""
+    locs = [x for x in o["locations"] if isinstance(x, dict)] if isinstance(o.get("locations"), list) else []
+    locs.sort(key=lambda x: _country(x) != "US")
+    places = [p for p in dict.fromkeys(_place(x) for x in locs) if p]
+    countries = [c for c in dict.fromkeys(_country(x) for x in locs) if c] or [c for c in [_country(o)] if c]
+    text = _join(places) or str(o.get("location") or "")[:MAX_LOCATION]
     if o.get("remote") and "remote" not in text.lower():
         text = f"Remote ({text})" if text else "Remote"
-    if not countries and o.get("country"):
-        countries.append(str(o["country"]))
-    return text[:500], countries
+    return text, countries
 
 
 def _salary(s) -> str:

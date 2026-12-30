@@ -83,10 +83,10 @@ test("when a job dropped runs from any time to one month", () => {
 });
 
 test("the location list is a box to type in and the places that are picked", () => {
-  const places = [{ place: "US", jobs: 900 }, { place: "US-NY/New York", jobs: 250 }, { place: "GB", jobs: 60 }];
+  const places = [{ place: "US-NY", jobs: 300 }, { place: "US-NY/New York", jobs: 250 }];
+  expect(bar("", { start: "place", places })).toContain('placeholder="City or state"');
   expect(choices(bar("", { start: "place", places }))).toEqual([]);
-  expect(choices(bar("?place=US-NY/New%20York,GB", { start: "place", places }))).toEqual(["*New York, NY", "*United Kingdom"]);
-  expect(choices(bar("?country=CA", { start: "place", places }))).toEqual(["*Canada"]);
+  expect(choices(bar("?place=US-NY/New%20York,US-CA", { start: "place", places }))).toEqual(["*New York, NY", "*California"]);
 });
 
 test("pay is an amount to type or step, and its button stays while its list is open", () => {

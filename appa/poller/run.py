@@ -30,7 +30,7 @@ from pydantic import ValidationError
 
 from appa import feeds
 from appa.feeds import FeedOptions, Listing
-from appa.poller import checks, describe, limits, pointing, save, sources, tagging
+from appa.poller import checks, describe, limits, pointing, save, scoping, sources, tagging
 from appa.poller.config import CAP_MARGIN, READ_CAPS, Settings
 from appa.sources import http
 
@@ -322,9 +322,21 @@ class Poller:
             return sum(ex.map(lambda j: _quietly(describe.describe_one, False, self.pool, j, self.settings, now), jobs))
 
     def retag(self) -> int:
-        """Re-tag one batch of jobs tagged by older rules; returns how many."""
+        """Re-tag one batch of jobs tagged by older rules, dropping those appa no longer keeps; returns how many."""
+        now, tries = self.clock(), self.settings.describe_tries
+
+        def settle(job_id: int) -> None:
+            """Keep or drop a job by its new tags, and show it if it may be shown."""
+            if scoping.settle(conn, job_id, now, tries):
+                save.refresh_public(conn, job_id)
+
         with self.pool.connection() as conn:
-            return tagging.retag(conn, self.settings.retag_batch)
+            return tagging.retag(conn, self.settings.retag_batch, settle)
+
+    def drop_senior(self) -> int:
+        """Drop one batch of jobs whose saved level appa no longer keeps; returns how many."""
+        with self.pool.connection() as conn:
+            return scoping.drop_senior(conn, self.settings.drop_batch, self.clock())
 
     def pick_points(self) -> int:
         """Pick the main points of one batch of postings; returns how many. Finding out that none is left reads the
@@ -338,7 +350,10 @@ class Poller:
         return done
 
     def work_queues(self) -> int:
-        """One pass of the text, points and re-tag queues; returns how many jobs it moved on."""
+        """One pass of the text, points and re-tag queues; returns how many jobs it moved on. While jobs of levels
+        appa no longer keeps are left, only those are dropped: nothing is spent on them."""
+        if dropped := _quietly(self.drop_senior, 0):
+            return dropped
         return _quietly(self.describe_queue, 0) + _quietly(self.pick_points, 0) + _quietly(self.retag, 0)
 
     def _queue_loop(self, stop: threading.Event) -> None:
@@ -353,6 +368,8 @@ class Poller:
         jobs = checks.due(self.pool, self.settings, now)
         with ThreadPoolExecutor(self.settings.workers) as ex:
             results = list(ex.map(lambda j: _quietly(checks.check_one, "unknown", self.pool, j, now), jobs))
+        with self.pool.connection() as conn:
+            scoping.forget(conn, now)
         return {"checked": len(results), "closed": results.count("closed"), "stale": checks.close_stale(self.pool, now)}
 
     def refresh_words(self, force: bool = False) -> bool:

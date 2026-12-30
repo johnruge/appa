@@ -12,7 +12,7 @@ import {
 import { Chip, Icon } from "./parts.tsx";
 import { PayBox } from "./PayBox.tsx";
 import { PlaceBox } from "./PlaceBox.tsx";
-import { countryName, type Place, placeName } from "./places.ts";
+import { type Place, placeName } from "./places.ts";
 
 export type Kind = "level" | "field" | "place" | "window" | "visa" | "workplace" | "type" | "pay" | "citizenship";
 
@@ -44,7 +44,7 @@ function picked(f: Filters, kind: Kind): string[] {
   switch (kind) {
     case "level": return f.levels.map((l) => LEVEL_NAMES[l]);
     case "field": return f.family.map(familyName);
-    case "place": return [...f.place.map(placeName), ...(f.region ? [placeName(`US-${f.region}`)] : f.country ? [countryName(f.country)] : [])];
+    case "place": return f.place.map(placeName);
     case "window": return f.window === "all" ? [] : [windowName(f.window)];
     case "visa": return f.sponsorship.map((v) => SHORT_VISA[v] ?? sponsorshipName(v));
     case "workplace": return f.workplace.map((v) => (v === "unknown" ? "Workplace not stated" : workplaceName(v)));
@@ -68,9 +68,9 @@ export function buttonWords(f: Filters, kind: Kind): { words: string; on: boolea
 
 /** The view with one kind of filter back at its default. */
 export function cleared(f: Filters, kind: Kind): Filters {
-  const { levels, window, family, place, country, region, sponsorship, workplace, jobType, salaryMin, citizenship, clearance } = DEFAULTS;
+  const { levels, window, family, place, sponsorship, workplace, jobType, salaryMin, citizenship, clearance } = DEFAULTS;
   const parts: Record<Kind, Partial<Filters>> = {
-    level: { levels }, window: { window }, field: { family }, place: { place, country, region }, visa: { sponsorship },
+    level: { levels }, window: { window }, field: { family }, place: { place }, visa: { sponsorship },
     workplace: { workplace }, type: { jobType }, pay: { salaryMin }, citizenship: { citizenship, clearance },
   };
   return { ...f, ...parts[kind] };
@@ -292,9 +292,6 @@ function Choices({ kind, f, facets, places, set }: ChoicesProps) {
       return (
         <>
           <PlaceBox places={places} chosen={f.place} onAdd={(p) => set({ ...f, place: [...f.place, p] })} />
-          {(f.region || f.country) && (
-            <Option on name={f.region ? placeName(`US-${f.region}`) : countryName(f.country)} onChange={() => set({ ...f, country: "", region: "" })} />
-          )}
           {f.place.map((p) => <Option key={p} on name={placeName(p)} onChange={() => set({ ...f, place: toggle(f.place, p) })} />)}
         </>
       );

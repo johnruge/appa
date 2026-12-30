@@ -71,7 +71,7 @@ def gh(n: int, company: str = "Acme", title: str | None = None, **kw) -> Listing
     """A Greenhouse-style listing with job ID n."""
     return Listing(
         company=company,
-        title=title or f"Software Engineer {n}",
+        title=title or f"Software Engineer, Team {n}",
         url=f"https://job-boards.greenhouse.io/{re.sub(r'[^a-z0-9]', '', company.lower())}/jobs/{n}",
         location=kw.pop("location", "New York, NY"),
         ats="greenhouse",

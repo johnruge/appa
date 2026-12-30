@@ -6,12 +6,18 @@ tracking scripts.
 A board slug is the career domain, plus its locale path when it has one, joined with ":"
 (careers.mastercard.com:us:en, jobs.thermofisher.com:global:en, or just careers.kohls.com). fetch reads the
 site's search page once for its tenant code (refNum), locale and company name, then runs one search per
-opts.queries (50 rows a page, from += 50 until totalHits), filtered to the United States with opts.us_only (if a
-tenant spells the country differently and the filter finds nothing, that query runs unfiltered). Listing links
-are https://{domain}/{cc}/{lang}/job/{jobId}. Many Phenom sites front Workday: the row's applyUrl (without its
-/apply suffix) goes in hints["links"] so the Workday copy of the posting can be matched and its board found.
-Search rows carry only an AI teaser, so description is empty and describe() reads the posting page's embedded
-job record (phApp.ddo.jobDetail) for the full text.
+opts.queries (50 rows a page, from += 50 until totalHits), filtered to the United States with opts.us_only (under
+every spelling in US_NAMES: HPE says "United States of America", BAE Systems "United States"; if none finds
+anything, that query runs unfiltered). The filter matches every place a job is in: HPE's Westford and Bengaluru job
+is returned for India too. Listing links are https://{domain}/{cc}/{lang}/job/{jobId}. Many Phenom sites front
+Workday: the row's applyUrl (without its /apply suffix) goes in hints["links"] so the Workday copy of the posting
+can be matched and its board found.
+
+A row's `country` is the first place's only. The other places are plain text that may name their country ("Atlanta,
+Georgia, United States of America") or not ("Bengaluru, Karnātaka, 560048"), so each search also asks for the
+site's own list of countries and looks for those names in the text. Search rows carry only an AI teaser, so
+description is empty; detail() reads the posting page's embedded job record (phApp.ddo.jobDetail) for the full text
+and for every place with its country.
 """
 
 from __future__ import annotations
@@ -23,7 +29,7 @@ import time
 from datetime import date
 from urllib.parse import quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_text, post_json
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -31,8 +37,9 @@ PAGE = 50  # rows per search request
 MAX_PAGES = 50  # per query
 PAUSE = 1.0  # seconds between requests
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 HEADERS = {"Content-Type": "application/json", "Accept": "application/json"}
-US = "United States of America"  # Phenom's country facet value
+US_NAMES = ("United States of America", "United States", "USA", "US")  # how sites spell it in the country filter
 
 _DOMAIN = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 _CC = re.compile(r"^(?:[a-z]{2}|global)$")
@@ -55,6 +62,9 @@ _TYPES = {
     "temp": "temporary",
     "seasonal": "temporary",
 }
+# "No" isn't reported: HPE says remote "No" on a hybrid job
+_REMOTE = {"remote": "yes", "yes": "yes", "hybrid": "hybrid", "onsite": "no", "on-site": "no", "on site": "no"}
+_REMOTE_WORD = re.compile(r"\b(?:remote|hybrid|virtual|home)\b", re.I)
 _NOT_NAMES = {"www", "careers", "career", "jobs", "job", "apply", "join", "work", "talent", "recruiting"}
 
 
@@ -203,20 +213,70 @@ def _apply_link(row: dict) -> str:
     return url[: -len("/apply")] if url.endswith("/apply") else url
 
 
-def _listing(row: dict, domain: str, prefix: str, company: str) -> Listing | None:
-    """A Listing from one search row, or None if it's malformed."""
+def _country_name(name) -> str:
+    """A country's name without commas ("Korea, Republic of" -> "Republic of Korea"): in a hint they separate
+    countries."""
+    first, _, rest = " ".join(str(name or "").split()).partition(",")
+    return f"{rest.replace(',', '').strip()} {first.strip()}".strip()
+
+
+def _country_in(place: str, names: list[str]) -> str:
+    """The country a place's text names, out of the site's own country names, or "". The last one wins:
+    "Atlanta, Georgia, United States of America" isn't in Georgia."""
+    found = [(m.start(), n) for n in names for m in re.finditer(rf"(?:^|, ){re.escape(n)}(?=,|$)", place)]
+    return max(found)[1] if found else ""
+
+
+def _full_place(x: dict) -> str:
+    """A place as "City, State, Country", or its shorter text when that says more ("Remote")."""
+    short = " ".join(str(x.get("location") or "").split())
+    full = ", ".join(b.strip() for b in str(x.get("cityStateCountry") or "").split(",") if b.strip())
+    return short if not full or (_REMOTE_WORD.search(short) and not _REMOTE_WORD.search(full)) else full
+
+
+def _join(places: list[str]) -> str:
+    """The places, each once, "; " between them (cut after a whole place)."""
+    out = ""
+    for x in dict.fromkeys(p for p in places if p):
+        joined = f"{out}; {x}" if out else x
+        if len(joined) > MAX_LOCATION:
+            break
+        out = joined
+    return out
+
+
+def _remote(x: dict) -> str:
+    """'yes', 'hybrid' or 'no' from the site's workplace field, when it has one."""
+    return next((v for k in ("RemoteType", "remote") if (v := _REMOTE.get(str(x.get(k) or "").strip().lower()))), "")
+
+
+def _type(x: dict) -> str:
+    """'Full-Time' -> 'full_time'."""
+    kind = str(x.get("type") or "").strip().lower()
+    return _TYPES.get(kind, kind.replace(" ", "_"))
+
+
+def _listing(row: dict, domain: str, prefix: str, company: str, names: list[str], us: str = "") -> Listing | None:
+    """A Listing from one search row, or None if it's malformed. `names` are the countries the site lists; `us` is
+    its name for the U.S. when the search proved that every row has a place there."""
     if not isinstance(row, dict):
         return None
     job_id, title = str(row.get("jobId") or "").strip(), str(row.get("title") or "")
     if not (_ID.match(job_id) and title.strip()):
         return None
     locs = _strs(row.get("multi_location"))
-    kind = str(row.get("type") or "").strip()
+    countries = [str(row.get("country") or ""), *(_country_in(x, names) for x in locs)]
+    if us and not set(countries) & set(US_NAMES):
+        countries.append(us)
+    countries.sort(key=lambda c: c not in US_NAMES)  # a Listing cuts a long hint, which must not lose the U.S.
+    first = " ".join(str(row.get("location") or "").split())
+    locs = [_full_place(row) if x == first else x for x in locs] or [_full_place(row)]
     cats = _strs(row.get("multi_category")) or _strs([row.get("category")])
     hints = {
         "category": ", ".join(dict.fromkeys(cats)),
-        "country": str(row.get("country") or ""),
-        "employment_type": _TYPES.get(kind.lower(), kind.lower().replace(" ", "_")),
+        "country": ", ".join(dict.fromkeys(_country_name(c) for c in countries if c)),
+        "remote": _remote(row),
+        "employment_type": _type(row),
         "links": _apply_link(row),
     }
     try:
@@ -224,7 +284,7 @@ def _listing(row: dict, domain: str, prefix: str, company: str) -> Listing | Non
             company=company,
             title=title,
             url=_job_url(domain, prefix, job_id),
-            location=("; ".join(locs) or str(row.get("cityStateCountry") or row.get("location") or ""))[:500],
+            location=_join(locs),
             posted_at=_day(row.get("postedDate")) or _day(row.get("dateCreated")),
             ats="phenom",
             ats_job_id=job_id,
@@ -250,13 +310,23 @@ def _search(domain: str, site: dict, query: str, start: int, us: bool) -> dict:
         "counts": True,
         "keywords": query,
         "global": True,
-        "selected_fields": {"country": [US]} if us else {},
+        "all_fields": ["country"],
+        "selected_fields": {"country": list(US_NAMES)} if us else {},
         "refNum": site["refNum"],
         "siteType": site["siteType"],
     }
     data = post_json(f"https://{domain}/widgets", body, headers=HEADERS)
     got = data.get("refineSearch") if isinstance(data, dict) else None
     return got if isinstance(got, dict) else {}
+
+
+def _country_counts(data: dict) -> dict[str, int]:
+    """{country as the site spells it: how many of the query's jobs are there}, from the reply's country filter."""
+    aggs = data.get("aggregations")
+    for a in aggs if isinstance(aggs, list) else []:
+        if isinstance(a, dict) and a.get("field") == "country" and isinstance(a.get("value"), dict):
+            return {str(k): v for k, v in a["value"].items() if k and isinstance(v, int) and v > 0}
+    return {}
 
 
 def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
@@ -287,8 +357,11 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
             if ids == last:  # the API repeated the previous page: this query is done
                 break
             last = ids
+            counts = _country_counts(data)
+            # as many U.S. jobs as results: the site applied the filter, so each row has a place in the U.S.
+            in_us = next((n for n in US_NAMES if us and counts.get(n) == total), "")
             for row in rows:
-                x = _listing(row, domain, prefix, site["company"])
+                x = _listing(row, domain, prefix, site["company"], list(counts), in_us)
                 if x is None or (opts.since and x.posted_at and x.posted_at < opts.since):
                     continue
                 if x.ats_job_id not in seen:  # seen spans queries only to dedupe the output
@@ -300,21 +373,42 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out[: opts.max_results]
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text, from the job record embedded in its Phenom posting page (one request)."""
+def detail(listing: Listing) -> Detail:
+    """The posting's text and every place with its country, from the job record embedded in its Phenom posting page
+    (one request). When a place comes without its country and no other is in the U.S., no country is claimed: the
+    page's word replaces the list's, whose filter may have found one there."""
     got = _parts(listing.url)
     if not got or not _is_job(got[2][:2]):
         raise ValueError("not a Phenom posting link")
     domain, prefix, rest = got
     page, _ = get_text(_job_url(domain, prefix, rest[1]))
-    detail = _object_after(page, "phApp.ddo = ").get("jobDetail")
-    data = detail.get("data") if isinstance(detail, dict) else None
+    found = _object_after(page, "phApp.ddo = ").get("jobDetail")
+    data = found.get("data") if isinstance(found, dict) else None
     job = data.get("job") if isinstance(data, dict) else None
-    raw = str(job.get("description") or "") if isinstance(job, dict) else ""
-    if not raw:
-        return ""
-    text, hidden = html_to_text(raw)
-    return mark_hidden(text, hidden)[:MAX_DESC]
+    if not isinstance(job, dict):
+        return Detail()
+    raw = str(job.get("description") or "")
+    more = job.get("multi_location")
+    places = [{"location": x} if isinstance(x, str) else x for x in (more if isinstance(more, list) else [])]
+    places = [x for x in places if isinstance(x, dict)]
+    named = [_country_name(x.get("country")) for x in [*places, job]]
+    sure = all(named) or len(places) < 2 or set(named) & set(US_NAMES)
+    hints = {
+        "country": ", ".join(dict.fromkeys(c for c in named if c)) if sure else "",
+        "remote": _remote(job),
+        "employment_type": _type(job),
+    }
+    place = _join([_full_place(x) for x in places or [job]])
+    return Detail(
+        text=mark_hidden(*html_to_text(raw))[:MAX_DESC] if raw else "",
+        hints={k: v for k, v in hints.items() if v},
+        location="" if place == listing.location else place,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text (see detail)."""
+    return detail(listing).text
 
 
 BOARD = register_board(
@@ -323,6 +417,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="careers.mastercard.com:us:en",
         public_use="allowed",
         terms="Public use: allowed, "

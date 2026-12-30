@@ -267,15 +267,15 @@ def test_an_old_close_is_not_a_repost(poller, pg, board, clock):
 
 def test_sightings_hints_and_normalized_names(poller, pg, board, lst):
     b, s = add_board(pg), add_list(pg)
-    board.jobs["acme"] = [gh(1, company="Acme, Inc.", title="Sr. C++ Engineer")]
-    lst.rows = [gh(1, company="Acme, Inc.", title="Sr. C++ Engineer", hints={"level": "senior"})]
+    board.jobs["acme"] = [gh(1, company="Acme, Inc.", title="C++ Engineer")]
+    lst.rows = [gh(1, company="Acme, Inc.", title="C++ Engineer", hints={"level": "entry"})]
     read(poller, b)
     read(poller, s)
     j = jobs(pg)["greenhouse:1"]
-    assert j["title_norm"] == "sr c++ engineer" and j["company_norm"] == "acme"
+    assert j["title_norm"] == "c++ engineer" and j["company_norm"] == "acme"
     with pg.connect() as c:
         rows = c.execute("SELECT source_id, hints FROM job_sightings ORDER BY source_id").fetchall()
-    assert [r["source_id"] for r in rows] == [b, s] and rows[1]["hints"] == {"level": "senior"}
+    assert [r["source_id"] for r in rows] == [b, s] and rows[1]["hints"] == {"level": "entry"}
 
 
 def test_posted_at_is_never_after_first_seen(poller, pg, board, lst, clock):

@@ -15,7 +15,7 @@ const values = (j: JobDetail) => Object.fromEntries(jobFacts(j).map((f) => [f.la
 
 test("pay, experience, level and visa always show; the rest only when the posting gives them", () => {
   expect(values(job)).toEqual({
-    Pay: "Not stated", Experience: "Not stated", Level: "Entry", Visa: "Explicitly sponsors visas", Location: "US",
+    Pay: "Not stated", Experience: "Not stated", Level: "Entry", Visa: "Explicitly sponsors visas", Location: "United States",
     Workplace: "Remote", "Apply by": "Jan 15, 2027", Start: "June 2027 · Start immediately",
   });
   const bare: JobDetail = { ...job, country: null, sponsorship: "unknown", workplace: "unknown", deadline: null, start_date: null, start_immediately: false };

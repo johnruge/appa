@@ -16,8 +16,13 @@ one paged search per opts.queries (all jobs when there are none), deduped by job
 page size (often 6-12), so each search is capped at MAX_PAGES and a warning is logged when that cap cuts
 it short. Search rows take the title from the link text, plus the location and "Posted MM/DD/YYYY" date
 where the tenant's markup shows them (.list-item-location / .list-item-posted); on tenants without a posted
-date, opts.since cannot filter search rows. describe() reads one job page: its label/value fields
+date, opts.since cannot filter search rows. detail() reads one job page: its label/value fields
 (Location, Ref #...) and rich-text description.
+The sitemap says nothing about where a job is, and tenants differ in what the job page says: Bloomberg gives only
+the city ("New York"; its search rows say "New York, New York, United States of America"), UCLA Health "Work
+Location: Los Angeles, CA, USA", Deloitte "Atlanta, Georgia, United States" under the title, Koch a city with no
+country. detail() passes that place, and a country hint only when the page has a Country field or a JSON-LD
+addressCountry. There is no country filter that works on every tenant, so opts.us_only isn't applied.
 robots.txt allows /careers (except *qtvc= URLs) and lists the sitemap index; a portal other than careers is
 used only if the tenant's robots.txt has an "Allow: /{portal}" line (Bloomberg ends with "Disallow: /").
 Some tenants (Delta) sit behind an AWS WAF bot challenge (HTTP 202, empty body); we do not try to get past
@@ -37,7 +42,7 @@ from urllib.parse import quote, unquote, urljoin, urlparse
 from bs4 import BeautifulSoup
 from defusedxml import ElementTree
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_bytes, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -54,9 +59,15 @@ _SITEMAP = re.compile(rf"^/({_LOCALE})([A-Za-z][A-Za-z0-9_-]{{0,49}})/sitemap\.x
 _LOCALE_ONLY = re.compile(r"^[a-z]{2}_[A-Z]{2}$")
 _CLEARANCE = re.compile(r"clearance[\s-]+required|citizenship[\s-]+required|\bts[\s/-]*sci\b|polygraph", re.I)
 _INTERN = re.compile(r"\bintern(ship)?\b", re.I)
+_LOCATION_LABEL = re.compile(r"^(?:work |job |primary |office )?locations?(?: ?\(s\))?$", re.I)
+_COUNTRY_LABEL = re.compile(r"^(?:work |job )?countr(?:y|ies)$", re.I)
+# a value with its label inside: "Work Location: Los Angeles, CA, USA"
+_LOCATION_LINE = re.compile(r"^(?:work |job )?locations?(?: ?\(s\))?\s*:\s*(\S.{0,150})$", re.I)
+_US_PLACE = re.compile(r",\s*(?:united states(?: of america)?|usa|u\.s\.a?\.?)$", re.I)
 _POSTED = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b")
 MAX_PAGES = 50
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 PAUSE = 0.5
 RETRY_PAUSE = 3.0
 
@@ -196,6 +207,15 @@ def _posted(text: str) -> str:
         return ""
 
 
+def _row_place(box) -> str:
+    """The place a search row shows: its .list-item-location, else (Deloitte marks nothing) the subtitle piece that
+    ends in the United States."""
+    if el := box.select_one(".list-item-location"):
+        return el.get_text(" ", strip=True)
+    texts = (el.get_text(" ", strip=True) for el in box.select(".article__header__text__subtitle span"))
+    return next((t for t in texts if _US_PLACE.search(t)), "")
+
+
 def _results(html: str, final: str, base: str, portal: str) -> dict[str, list[str]]:
     """{job id: [loc, posted, title, location]} for the job links on one search page."""
     hosts = {urlparse(base).hostname, urlparse(final).hostname}  # the tenant, or the custom domain it sent us to
@@ -211,8 +231,8 @@ def _results(html: str, final: str, base: str, portal: str) -> dict[str, list[st
         box = a.find_parent("article") or a.find_parent("li")
         if box and not row[1] and (el := box.select_one(".list-item-posted")):
             row[1] = _posted(el.get_text(" ", strip=True))
-        if box and not row[3] and (el := box.select_one(".list-item-location")):
-            row[3] = el.get_text(" ", strip=True)
+        if box and not row[3]:
+            row[3] = _row_place(box)
     return ids
 
 
@@ -267,19 +287,46 @@ def _page(base: str, path: str) -> BeautifulSoup:
     return BeautifulSoup(html, "html.parser")
 
 
-def _ld_org(soup: BeautifulSoup) -> str:
-    """hiringOrganization.name from the page's JSON-LD blocks, or ''."""
+def _ld(soup: BeautifulSoup) -> list[dict]:
+    """Every object in the page's JSON-LD blocks (unreadable blocks skipped)."""
+    out = []
     for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
         try:
             data = json.loads(script.string or "")
         except (ValueError, TypeError):
             continue
-        for item in data if isinstance(data, list) else [data]:
-            org = item.get("hiringOrganization") if isinstance(item, dict) else None
-            name = org.get("name") if isinstance(org, dict) else None
-            if isinstance(name, str) and name.strip():
-                return " ".join(name.split())
+        out += [x for x in (data if isinstance(data, list) else [data]) if isinstance(x, dict)]
+    return out
+
+
+def _ld_org(soup: BeautifulSoup) -> str:
+    """hiringOrganization.name from the page's JSON-LD blocks, or ''."""
+    for item in _ld(soup):
+        org = item.get("hiringOrganization")
+        name = org.get("name") if isinstance(org, dict) else None
+        if isinstance(name, str) and name.strip():
+            return " ".join(name.split())
     return ""
+
+
+def _ld_places(soup: BeautifulSoup) -> list[list[str]]:
+    """[city, state, country] of each JSON-LD jobLocation, "" for an empty part (Deloitte leaves them all empty)."""
+    out = []
+    for item in _ld(soup):
+        locs = item.get("jobLocation")
+        for loc in locs if isinstance(locs, list) else [locs]:
+            a = loc.get("address") if isinstance(loc, dict) else None
+            if isinstance(a, dict):
+                country = a.get("addressCountry")
+                country = country.get("name") if isinstance(country, dict) else country
+                parts = (a.get("addressLocality"), a.get("addressRegion"), country)
+                out.append([" ".join(str(x or "").split()) for x in parts])
+    return [p for p in out if any(p)]
+
+
+def _lines(text: str) -> list[str]:
+    """The non-empty lines of a field, each on one line."""
+    return [x for x in (" ".join(line.split()).strip(" ;") for line in text.splitlines()) if x]
 
 
 def _company(base: str, path: str, tenant: str) -> str:
@@ -329,14 +376,18 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
-def describe(listing: Listing) -> str:
-    """The posting's text from its job page: labelled fields on top, then the description."""
+def detail(listing: Listing) -> Detail:
+    """The posting's text from its job page (labelled fields on top, then the description), and the places and
+    country the page states (one request)."""
     slug = board_of(listing.url)
     hit = _job_path(listing.url, _parts(slug)[1]) if slug else None
     if not hit:
         raise ValueError(f"not an avature job link: {listing.url[:80]!r}")
     base, _ = _base(slug)
     soup = _page(base, hit[0])
+    ld = _ld_places(soup)
+    places = [el.get_text(" ", strip=True) for el in soup.select(".article__header--locations p")]
+    countries: list[str] = []
     head, hidden = [], []
     for f in soup.select(".article__content__view__field"):
         label, value = (
@@ -347,14 +398,35 @@ def describe(listing: Listing) -> str:
             name, _ = html_to_text(str(label))
             val, hid = html_to_text(str(value))
             hidden += hid
+            name = " ".join(name.split()).rstrip(": ")
             if val:
-                head.append(f"{' '.join(name.split()).rstrip(':')}: {' '.join(val.split())}")
+                head.append(f"{name}: {' '.join(val.split())}")
+            if _LOCATION_LABEL.match(name):
+                places += _lines(val)
+            elif _COUNTRY_LABEL.match(name):
+                countries += _lines(val)
             f.decompose()
+        elif value and (m := _LOCATION_LINE.match(" ".join(html_to_text(str(value))[0].split()))):
+            places.append(m[1])
     blocks = soup.select(".article--details") or soup.select("main") or ([soup.body] if soup.body else [soup])
     text, more = html_to_text("".join(str(b) for b in blocks))
     hidden += more
     out = "\n".join(head[:30]) + "\n\n" + mark_hidden(text, hidden)
-    return out.replace("\xa0", " ").strip()[:MAX_DESC]
+    countries = countries or [p[2] for p in ld if p[2]]
+    place = "; ".join(dict.fromkeys(places or [", ".join(x for x in p if x) for p in ld]))
+    if len(place) > MAX_LOCATION:
+        place = place[: MAX_LOCATION + 1].rpartition("; ")[0]  # whole places only
+    known = listing.location and place and listing.location.lower().startswith(place.lower())
+    return Detail(
+        text=out.replace("\xa0", " ").strip()[:MAX_DESC],
+        hints={"country": ", ".join(dict.fromkeys(c.replace(",", "") for c in countries))} if countries else {},
+        location="" if known else place,  # the search row's "New York, New York, United States" says more
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's text from its job page (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -382,13 +454,14 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="bloomberg",
         public_use="allowed",
         terms="Public use: allowed, "
         "an employer's own board on its ATS: show facts and link to the employer's posting. "
         "Public sitemap index (listed in robots.txt, which allows /careers except *qtvc= URLs) and public job "
         "pages; two sitemap requests (retried once if empty) plus one job page per fetch, else at most "
-        "MAX_PAGES search pages per query; one job page per describe(). Other portals only when robots.txt "
+        "MAX_PAGES search pages per query; one job page per detail(). Other portals only when robots.txt "
         "allows them. Tenants behind a bot challenge are skipped, not bypassed.",
         hosts=("avature.net",),
     )

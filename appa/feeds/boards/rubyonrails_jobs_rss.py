@@ -5,7 +5,8 @@ parameters and posts arrive a few a week, so polling daily is enough). Each item
 ('{Title} at {Company}'), description (the full job description as escaped HTML), pubDate, and
 link/guid (https://jobs.rubyonrails.org/jobs/{id}-{slug}). The number in the link is the stable job ID.
 There are no structured location/salary/type fields in the feed, so the only hint is the links found in
-the description (they help discover company boards).
+the description (they help discover company boards). The posting page's JobPosting JSON-LD does say where: remote jobs
+name the countries applicants may live in ("United States, Canada, Mexico"), so detail() reads that page.
 
 It's one site, not an ATS, so it has a single board slug, "rubyonrails"; board_of() maps
 jobs.rubyonrails.org job and feed links to it. robots.txt allows everything; the site publishes no
@@ -14,6 +15,7 @@ terms page.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from datetime import date
@@ -21,9 +23,10 @@ from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
 import defusedxml.ElementTree as ET
+from bs4 import BeautifulSoup
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
-from appa.sources.http import get_bytes
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
+from appa.sources.http import get_bytes, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
 log = logging.getLogger(__name__)
@@ -133,6 +136,33 @@ def fetch(slug: str = SLUG, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
+def _posting(page: str) -> dict:
+    """The page's schema.org JobPosting JSON-LD as a dict, or {}."""
+    for tag in BeautifulSoup(page, "html.parser").find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(tag.string or "", strict=False)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("@type") == "JobPosting":
+            return data
+    return {}
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting page's text, and for a remote job the countries it's open to, from its JobPosting JSON-LD (one
+    request)."""
+    if _host(listing.url) != HOST or not _JOB_PATH.match(urlparse(listing.url).path):
+        raise ValueError("not a rubyonrails job link")
+    posting = _posting(get_text(listing.url)[0])
+    text = _description(str(posting.get("description") or ""))
+    where = posting.get("applicantLocationRequirements")
+    country = str(where.get("name") or "").strip() if isinstance(where, dict) else ""
+    if posting.get("jobLocationType") != "TELECOMMUTE":
+        return Detail(text=text, hints={"country": country} if country else {})
+    hints = {"remote": "yes", "country": country} if country else {"remote": "yes"}
+    return Detail(text=text, hints=hints, location=f"Remote ({country})"[:500] if country else "Remote")
+
+
 def board_of(url: str) -> str | None:
     """ "rubyonrails" for a jobs.rubyonrails.org job or feed link, else None."""
     if not isinstance(url, str) or _host(url) != HOST:
@@ -146,6 +176,7 @@ BOARD = register_board(
         ats="rubyonrails",
         fetch=fetch,
         board_of=board_of,
+        detail=detail,
         example=SLUG,
         public_use="discovery_only",
         terms="Public use: discovery_only, "

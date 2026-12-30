@@ -282,7 +282,10 @@ def test_places(location, hint, want):
 
 def test_places_leave_out_a_country_the_posting_contradicts():
     assert place.places("Austin, TX", "", "Software Engineer (Remote — Canada)") == ()
-    assert place.places("Toronto, Canada; Austin, TX", "Canada") == ("CA", "CA/Toronto")
+    # the source's field names the first of several places: the others count when they are spelled out
+    assert place.places("Toronto, Canada; Austin, TX", "Canada") == (
+        "CA", "CA/Toronto", "US", "US-TX", "US-TX/Austin",
+    )  # fmt: skip
 
 
 # ---- job type, family --------------------------------------------------------------------------
@@ -671,9 +674,9 @@ def test_level_lead_is_senior(title, text, want):
     assert t(title, text).level == want
 
 
-def test_version_is_8():
+def test_version_is_9():
     """Leaders' first rungs and engineering managers changed, so stored tags from older versions get re-tagged."""
-    assert VERSION == 8
+    assert VERSION == 9
 
 
 @pytest.mark.parametrize(

@@ -77,7 +77,7 @@ class Tags:
 
 
 # Bump when any rule changes; the poller re-tags jobs with an older version.
-VERSION = 8
+VERSION = 9
 
 
 def tag(posting: Posting) -> Tags:

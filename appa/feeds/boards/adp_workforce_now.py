@@ -8,8 +8,11 @@ Part Time, Intern...), salary range and the public jobId (customFieldGroup Exter
 description and no company name (so the company is the cid). The server returns at most 20 rows a page.
 $skip is 1-based: $skip=N (N>=1) returns rows N..N+19, and $skip=0 behaves like $skip=1 minus its last row
 (rows 1-19). So we ask for 0, 20, 40, ... and stop only once $skip passes totalNumber. The same path with /{itemID}
-returns one requisition with its description HTML, used
-by describe(). robots.txt redirects to a login page, so there are no published rules; we page slowly.
+returns one requisition with its description HTML, used by detail().
+A place's shortName ends in its country code: "Tampa, FL, US", "Remote, US", or just "US" for a job with no office
+(its address has only city, state and postal code, all empty then). Rows with no requisitionLocations at all
+("Not sure where you fit? Apply here") name no place on the detail call either. The API has no country filter.
+robots.txt redirects to a login page, so there are no published rules; we page slowly.
 """
 
 from __future__ import annotations
@@ -20,9 +23,10 @@ import time
 from datetime import date
 from urllib.parse import parse_qs, quote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_json
 from appa.sources.text import html_to_text, mark_hidden
+from appa.tags import place
 
 log = logging.getLogger(__name__)
 
@@ -77,28 +81,29 @@ def _day(v) -> date | None:
 
 
 def _location(r: dict) -> tuple[str, list[str]]:
-    """(location text, country codes) from requisitionLocations ('New York, NY, US')."""
+    """(location text, country codes) from requisitionLocations ('New York, NY, US', or 'US' alone)."""
     parts, countries = [], []
     for loc in r.get("requisitionLocations") or []:
         if not isinstance(loc, dict):
             continue
+        a = loc["address"] if isinstance(loc.get("address"), dict) else {}
+        level1 = a["countrySubdivisionLevel1"] if isinstance(a.get("countrySubdivisionLevel1"), dict) else {}
+        city, state = str(a.get("cityName") or "").strip(), str(level1.get("codeValue") or "").strip()
+        area = ", ".join(x for x in (city, state) if x)
         name = str((loc.get("nameCode") or {}).get("shortName") or "").strip(" ,")
         if not name:
-            a = loc.get("address") or {}
-            name = ", ".join(
-                x
-                for x in (
-                    str(a.get("cityName") or ""),
-                    str((a.get("countrySubdivisionLevel1") or {}).get("codeValue") or ""),
-                )
-                if x
-            )
-        if name:
-            parts.append(name)
-            last = name.rsplit(",", 1)[-1].strip()
-            if re.fullmatch(r"[A-Z]{2}", last) and "," in name and last not in countries:
-                countries.append(last)
-    return "; ".join(dict.fromkeys(parts))[:500], countries
+            parts.append(area)  # no country here: the last code is the state
+            continue
+        if area and name.startswith(f"{area}, {area}"):
+            name = name[len(area) + 2 :]  # a site named after its city: "Dallas, TX, Dallas, TX, US"
+        parts.append(name)
+        bits = [b.strip() for b in name.split(",")]
+        # "Irvine, CA" would read as Canada, and a place named just "HQ" or "TX" as a country of that code
+        ends_in_state = bits[-1] == state and bits.count(state) == 1
+        code = bits[-1] == "US" or (len(bits) > 1 and bits[-1] in place.COUNTRIES.values() and not ends_in_state)
+        if code and bits[-1] not in countries:
+            countries.append(bits[-1])
+    return "; ".join(dict.fromkeys(p for p in parts if p))[:500], countries
 
 
 def _hints(r: dict, countries: list[str]) -> dict[str, str]:
@@ -174,7 +179,7 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
         for r in rows:
             try:
                 x = _listing(r, cid)
-            except ValueError as e:
+            except (ValueError, TypeError, AttributeError) as e:
                 log.debug("skipping adp requisition on %s: %s", cid, e)
                 continue
             if x.ats_job_id in seen:
@@ -195,16 +200,32 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     return out
 
 
-def describe(listing: Listing) -> str:
-    """The requisition's description text, from the public single-requisition endpoint (one request)."""
+def detail(listing: Listing) -> Detail:
+    """The requisition's text, places, countries and pay, from the public single-requisition endpoint (one request)."""
     cid, _, item = (listing.ats_job_id or "").partition(":")
     cid = _check(cid)
     if not _ITEM.fullmatch(item):
         raise ValueError(f"bad itemID {item!r}")
     data = get_json(f"{API}/{quote(item, safe='')}?{_params(cid)}")
-    raw = str((data.get("requisitionDescription") if isinstance(data, dict) else "") or "")
-    text, hidden = html_to_text(raw)
-    return mark_hidden(text, hidden)[:MAX_DESC]
+    data = data if isinstance(data, dict) else {}
+    text, hidden = html_to_text(str(data.get("requisitionDescription") or ""))
+    location, countries, hints = "", [], {}
+    try:
+        location, countries = _location(data)
+        hints = _hints(data, countries)
+    except (TypeError, AttributeError) as e:  # an odd extra field must not cost the job its text or its country
+        log.debug("adp requisition %s has odd fields: %s", item, e)
+        hints = {"country": ", ".join(countries)}
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC],
+        hints={k: v for k, v in hints.items() if v},
+        location="" if location == listing.location else location,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The requisition's description text (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -229,6 +250,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="89da4960-4d45-4b46-b7aa-5959c5f71827",
         public_use="allowed",
         terms="Public use: allowed, "

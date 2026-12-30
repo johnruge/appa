@@ -6,9 +6,11 @@ off limits to crawlers, so it isn't used. Each job is a `.heading` card linking 
 with a title, location text and (on the default template) data-portal-location ("City, Country"),
 data-portal-job-type (2 = full time, 4 = part time) and data-portal-remote-location; the card's department
 is the enclosing role-title <h5>. The page states no posting date, so posted_at stays None. The company
-name comes from og:title ("Careers - Acme"). describe() reads one posting page, also under /jobs, and takes
-the text from its schema.org JobPosting JSON-LD. Dead tenants answer a 200 "invalid" page (no cards) or
-a 404. Freshworks is winding Freshteam down, so boards may disappear.
+name comes from og:title ("Careers - Acme"). detail() reads one posting page, also under /jobs, and takes
+the text, country and remote flag from its schema.org JobPosting JSON-LD (custom templates leave the country out
+of the list). Freshteam writes the city in addressRegion and the state in addressLocality.
+Dead tenants answer a 200 "invalid" page (no cards) or a 404. Freshworks is winding Freshteam down, so boards may
+disappear.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from urllib.parse import quote, urlparse
 import httpx
 from bs4 import BeautifulSoup
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_text
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -173,8 +175,15 @@ def _posting(soup: BeautifulSoup) -> dict:
     return {}
 
 
-def describe(listing: Listing) -> str:
-    """The posting's text, from the JobPosting JSON-LD on its Freshteam page (one request); '' if none."""
+def _address(posting: dict) -> dict[str, str]:
+    """The JobPosting's jobLocation address as plain strings, or {}."""
+    loc = posting.get("jobLocation")
+    a = loc.get("address") if isinstance(loc, dict) else None
+    return {k: " ".join(v.split()) for k, v in a.items() if isinstance(v, str)} if isinstance(a, dict) else {}
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting's text, country and place, from the JobPosting JSON-LD on its Freshteam page (one request)."""
     p = urlparse(listing.url)
     host = (p.hostname or "").lower()
     m = _JOB_PATH.fullmatch(p.path)
@@ -182,8 +191,22 @@ def describe(listing: Listing) -> str:
         raise ValueError("not a freshteam posting link")
     slug = _check(host[: -len(".freshteam.com")])
     page, _ = get_text(f"https://{slug}.freshteam.com/jobs/{quote(m.group(1), safe='')}")
-    text, hidden = html_to_text(str(_posting(BeautifulSoup(page, "html.parser")).get("description") or ""))
-    return mark_hidden(text, hidden)[:MAX_DESC]
+    posting = _posting(BeautifulSoup(page, "html.parser"))
+    text, hidden = html_to_text(str(posting.get("description") or ""))
+    a = _address(posting)
+    remote = str(posting.get("remote") or "").strip().lower()
+    place = ", ".join(x for x in (a.get(k) for k in ("addressRegion", "addressLocality", "addressCountry")) if x)
+    hints = {"country": a.get("addressCountry", ""), "remote": {"true": "yes", "false": "no"}.get(remote, "")}
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC],
+        hints={k: v for k, v in hints.items() if v},
+        location=f"Remote ({place})" if place and remote == "true" else place,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's text alone; '' if none (see detail)."""
+    return detail(listing).text
 
 
 def board_of(url: str) -> str | None:
@@ -211,6 +234,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="talent360",
         public_use="allowed",
         terms="Public use: allowed, "

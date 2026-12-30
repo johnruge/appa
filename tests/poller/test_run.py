@@ -205,7 +205,10 @@ def test_describe_puts_public_jobs_first(poller, pg, board, lst):
 def _posting(host: str, n: int, title: str = "Analyst", text: str = "") -> Listing:
     """A listing on a given host."""
     url = f"https://{host}/job/{n}"
-    return Listing(company="Acme", title=title, url=url, ats="fakeats", ats_job_id=f"{host}:{n}", description=text)
+    return Listing(
+        company="Acme", title=title, url=url, location="New York, NY", ats="fakeats", ats_job_id=f"{host}:{n}",
+        description=text,
+    )  # fmt: skip
 
 
 def _due_urls(poller) -> list[str]:
@@ -217,14 +220,13 @@ def _due_urls(poller) -> list[str]:
 
 def test_describe_takes_titles_that_say_entry_first(poller, pg, board):
     sid = add_board(pg)
-    titles = ["Senior Analyst", "Analyst", "Analyst I", "Analyst III", "Analyst, New Grad"]
+    titles = ["Analyst", "Analyst I", "Senior Analyst", "Analyst, New Grad"]
     board.jobs["acme"] = [_posting(f"h{i}.example", i, title) for i, title in enumerate(titles)]
     read(poller, sid)
     by_url = {j["url"]: j["title"] for j in jobs(pg).values()}
     order = [by_url[u] for u in _due_urls(poller)]
     assert set(order[:2]) == {"Analyst I", "Analyst, New Grad"}
-    assert order[2] == "Analyst"
-    assert set(order[3:]) == {"Senior Analyst", "Analyst III"}
+    assert order[2:] == ["Analyst"]  # the senior job was never saved
 
 
 def test_describe_spreads_a_batch_over_hosts(poller, pg, board):
@@ -425,7 +427,7 @@ def test_points_are_picked_for_public_jobs_entry_first_and_again_when_the_text_c
     text = about + "\nResponsibilities\n- Help the team fix bugs\n"
     long = about * 9 + "\nDuties\n" + "\n".join(f"- Look after system number {n}" for n in range(12))
     board.jobs["acme"] = [
-        _posting("a.example", 1, "Senior Analyst", text),
+        _posting("a.example", 1, "Reports Analyst", text),
         _posting("b.example", 2, "Analyst I", text),
         _posting("c.example", 3, "Analyst", "Nothing to pick here."),
     ]

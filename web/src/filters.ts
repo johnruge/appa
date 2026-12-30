@@ -5,7 +5,7 @@
 import type { Level } from "./api.ts";
 import { MAX_PLACES, PLACE } from "./places.ts";
 
-export const LEVELS: Level[] = ["new_grad", "entry", "intern", "mid", "senior", "unconfirmed", "mixed"];
+export const LEVELS: Level[] = ["new_grad", "entry", "intern", "unconfirmed", "mixed"]; // the board has no others
 export const DEFAULT_LEVELS: Level[] = ["new_grad", "entry"];
 export const SPONSORSHIP = ["unknown", "yes", "no"]; // "not stated" first: most postings don't say
 export const WORKPLACE = ["remote", "hybrid", "onsite", "unknown"];
@@ -39,9 +39,7 @@ export type Filters = {
   salaryMin: number | null;
   deadlineWithin: number | null;
   hideReposts: boolean;
-  place: string[]; // "US-NY/New York", "US-CA", "GB": jobs in any of them (see places.ts)
-  country: string; // older addresses: a country, or (region) a U.S. state; kept if an address has them
-  region: string;
+  place: string[]; // "US-NY/New York", "US-CA": jobs in any of them (see places.ts)
   page: number; // from 1; any change of filter goes back to 1
 };
 
@@ -60,8 +58,6 @@ export const DEFAULTS: Filters = {
   deadlineWithin: null,
   hideReposts: false,
   place: [],
-  country: "",
-  region: "",
   page: 1,
 };
 
@@ -107,17 +103,11 @@ export function openToAll(f: Filters): boolean {
   return f.citizenship === "not_mentioned" && f.clearance === "not_mentioned";
 }
 
-/** A two-letter code in capitals, or "". */
-function code(text: string | null): string {
-  const t = (text ?? "").trim().toUpperCase();
-  return /^[A-Z]{2}$/.test(t) ? t : "";
-}
-
 /** The places in an address's comma list that are written the way the server writes them, at most
  * MAX_PLACES, without repeats. */
-function placeList(text: string | null): string[] {
+function placeList(text: string): string[] {
   const out: string[] = [];
-  for (const item of (text ?? "").split(",")) {
+  for (const item of text.split(",")) {
     const p = item.trim().replace(/\s+/g, " ");
     if (PLACE.test(p) && !out.includes(p) && out.length < MAX_PLACES) out.push(p);
   }
@@ -151,9 +141,8 @@ export function readFilters(search: string): Filters {
     salaryMin: wholeNumber(p.get("salary_min"), 0, MAX_SALARY),
     deadlineWithin: wholeNumber(p.get("deadline_within"), 0, MAX_DEADLINE_DAYS),
     hideReposts: flag(p.get("hide_reposts"), false),
-    place: placeList(p.get("place")),
-    country: code(p.get("country")),
-    region: code(p.get("region")),
+    // older addresses named a state on its own: region=NY
+    place: placeList([p.get("place"), p.has("region") && `US-${p.get("region")?.trim().toUpperCase()}`].filter(Boolean).join(",")),
     page: wholeNumber(p.get("page"), 1, MAX_PAGE) ?? 1,
   };
 }
@@ -185,8 +174,6 @@ function common(f: Filters): [string, string][] {
   add("hide_reposts", f.hideReposts ? "1" : "");
   add("level_words", f.levelWords ? "" : "0");
   add("place", f.place.join(","));
-  add("country", f.country);
-  add("region", f.region);
   add("page", f.page > 1 ? String(f.page) : "");
   return out;
 }

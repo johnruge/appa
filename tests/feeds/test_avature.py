@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 
 import httpx
@@ -251,6 +252,68 @@ def test_describe_reads_job_page(feed_http, load_fixture):
         feed.describe(Listing(company="x", title="y", url="https://evil.com/careers/JobDetail/a/1"))
     with pytest.raises(ValueError):
         feed.describe(Listing(company="x", title="y", url=f"{HOST}/careers/SearchJobs"))
+
+
+def _field(value: str, label: str = "") -> str:
+    """One field of a job page."""
+    name = f'<div class="article__content__view__field__label">{label}</div>' if label else ""
+    return (
+        f'<div class="article__content__view__field">{name}'
+        f'<div class="article__content__view__field__value">{value}</div></div>'
+    )
+
+
+def _ld_page(**address) -> str:
+    """A job page's JSON-LD with this address."""
+    job = {"@type": "JobPosting", "jobLocation": {"@type": "Place", "address": address}}
+    return f'<script type="application/ld+json">{json.dumps(job)}</script>'
+
+
+@pytest.mark.parametrize(
+    "page,location,country",
+    [
+        (_field("New York", "Location"), "New York", None),  # Bloomberg: a city, no country
+        (_field("Wichita, Kansas<br>Atlanta, Georgia", "Location(s)"), "Wichita, Kansas; Atlanta, Georgia", None),
+        (_field("<b>Work Location:</b> Los Angeles, CA, USA"), "Los Angeles, CA, USA", None),  # UCLA Health
+        (_field("Austin", "Location") + _field("United States", "Country"), "Austin", "United States"),
+        (
+            '<div class="article__header--locations"><p>Atlanta, Georgia, United States</p></div>'
+            + _ld_page(addressLocality="", addressRegion=None, addressCountry=None),  # Deloitte
+            "Atlanta, Georgia, United States",
+            None,
+        ),
+        (_ld_page(addressLocality="Leeds", addressRegion="", addressCountry="GB"), "Leeds, GB", "GB"),
+        (_field("Build things.") + _field("Finance", "Business Area"), "", None),
+    ],
+)
+def test_detail_states_the_place(feed_http, page, location, country):
+    url = f"{HOST}/careers/JobDetail/SWE/1"
+    feed_http[url] = f'<main><article class="article--details">{page}</article></main>'
+    x = Listing(company="x", title="SWE", url=url)
+    d = feed.detail(x)
+    assert d.location == location and d.hints.get("country") == country
+    assert d.text == feed.describe(x) and feed.BOARD.detail is feed.detail
+
+
+def test_detail_keeps_a_fuller_search_place(feed_http, load_fixture):
+    url = f"{HOST}/careers/JobDetail/Senior-Software-Engineer-BPS-Monetization/45935"
+    feed_http[url] = load_fixture("avature_job.html")
+    x = Listing(company="Bloomberg", title="SWE", url=url)
+    assert feed.detail(x).location == "New York"
+    fuller = x.model_copy(update={"location": "New York, New York, United States of America"})
+    assert feed.detail(fuller).location == ""
+
+
+def test_search_row_place_without_a_class(feed_http):
+    page = (
+        '<article class="article--result"><h3><a href="/careers/JobDetail/Analyst/1">Analyst</a></h3>'
+        '<div class="article__header__text__subtitle"><span>Deloitte US</span> | <span>Deloitte Consulting LLP</span>'
+        " | <span>Atlanta, Georgia, United States</span></div></article>"
+    )
+    rows = feed._results(page, f"{HOST}/careers/SearchJobs", HOST, "careers")
+    assert rows["1"][3] == "Atlanta, Georgia, United States"
+    rows = feed._results(page.replace(", United States", ""), f"{HOST}/careers/SearchJobs", HOST, "careers")
+    assert rows["1"][3] == ""  # nothing says which piece is the place
 
 
 def test_describe_flags_hidden_text(feed_http):

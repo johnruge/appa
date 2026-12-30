@@ -42,7 +42,7 @@ def test_reads_jobs_across_pages(feed_http, load_fixture):
     assert ai.url == "https://join.com/companies/bexio/16789521"  # stable id, not idParam
     assert ai.ats == "join_com" and ai.source_ref == "16789521" and ai.posted_at == date(2026, 10, 5)
     assert ai.location == "Rapperswil-Jona, Switzerland" and ai.description == ""
-    assert ai.hints == {"remote": "no", "country": "CH, Switzerland", "employment_type": "full_time", "category": "IT"}
+    assert ai.hints == {"remote": "no", "country": "CH", "employment_type": "full_time", "category": "IT"}
     assert all(x.url.startswith("https://join.com/companies/bexio/") and "/api/" not in x.url for x in out)
 
 

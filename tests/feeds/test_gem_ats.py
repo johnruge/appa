@@ -76,6 +76,22 @@ def test_since_cap_and_malformed_rows(feed_http, load_fixture):
     assert feed.fetch("linktree") == []
 
 
+def test_country_comes_from_locations_not_office_names(feed_http):
+    post = {"title": "SWE", "absolute_url": "https://jobs.gem.com/linktree/1", "id": "1"}
+    offices = [
+        {"name": "New York, NY", "location": {"name": "New York, United States"}},
+        {"name": "Austin, TX", "location": {"name": ""}},  # a label only: TX isn't a country
+        {"name": "HQ", "location": None},
+        {"name": "Anywhere", "location": {"name": "Remote"}},
+        {"name": "Canada | Remote", "location": {"name": "Canada - Remote"}},
+        {"name": "Austin", "location": {"name": "Austin, TX"}},  # a state, not a country
+    ]
+    feed_http[API] = [post | {"location": {"name": "New York, United States"}, "offices": offices}]
+    [x] = feed.fetch("linktree")
+    assert x.hints["country"] == "United States, Canada"
+    assert x.location.startswith("New York, United States; Austin, TX; HQ; Remote; Canada - Remote")
+
+
 def test_http_errors_raise(feed_http):
     with pytest.raises(httpx.HTTPStatusError):
         feed.fetch("nosuchboard")  # unrouted -> 404

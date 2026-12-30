@@ -128,14 +128,14 @@ def _employment(name: str) -> str:
 
 
 def _location(j: dict) -> tuple[str, str]:
-    """(location text, country code/name) from the item's city and country."""
+    """(location text, country) from the item's city and country: one value for one country, its code when given."""
     city = j.get("city") if isinstance(j.get("city"), dict) else {}
     country = j.get("country") if isinstance(j.get("country"), dict) else {}
     cname = str(city.get("countryName") or country.get("name") or "")
     text = ", ".join(x for x in (str(city.get("cityName") or ""), cname) if x)
     if j.get("workplaceType") == "REMOTE":
         text = f"Remote ({text})" if text else "Remote"
-    return text, ", ".join(x for x in (str(country.get("iso3166") or ""), cname) if x)
+    return text, str(country.get("iso3166") or "") or cname
 
 
 def _listing(j: dict, slug: str, company: str) -> Listing:

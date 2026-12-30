@@ -3,7 +3,7 @@
     /api/jobs        a page of jobs: {jobs, next_cursor, reading, total_estimate}
     /api/jobs/{id}   one job with its main points, evidence, dates, sources and when it was last checked
     /api/facets      counts per level, family, sponsorship, workplace and job type
-    /api/places      every place with live jobs (countries, U.S. states, cities) and its job count
+    /api/places      every U.S. state and city with live jobs, and its job count
     /api/stats       jobs live, new today, sources read in the last day, last read, and server counters
     /health          {"status": "ok"} when the database answers
 
@@ -32,8 +32,8 @@ from appa.web import replies
 log = logging.getLogger("appa.web")
 
 FILTERS = (
-    "q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "country", "region",
-    "place", "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words",
+    "q", "level", "window", "sponsorship", "citizenship", "clearance", "workplace", "region", "place",
+    "job_type", "family", "salary_min", "deadline_within", "hide_reposts", "level_words",
 )  # fmt: skip
 PAGING = ("cursor", "page", "limit")
 MAX_PARAMS = 30
@@ -98,7 +98,6 @@ def _build(params: dict[str, str]) -> Query:
         citizenship=params.get("citizenship"),
         clearance=params.get("clearance"),
         workplace=params.get("workplace"),
-        country=params.get("country"),
         region=params.get("region"),
         place=params.get("place"),
         job_type=params.get("job_type"),
@@ -191,7 +190,7 @@ PLACES_TTL = 300  # seconds the place list is reused
 MAX_PLACE_LIST = 2_000
 _PLACES = """
     SELECT p AS place, count(*) AS jobs FROM jobs CROSS JOIN LATERAL unnest(places) AS p
-    WHERE public AND closed_at IS NULL GROUP BY p ORDER BY count(*) DESC, p LIMIT %s
+    WHERE public AND closed_at IS NULL AND p LIKE 'US-%%' GROUP BY p ORDER BY count(*) DESC, p LIMIT %s
 """
 
 
@@ -221,8 +220,8 @@ place_list = _Places()
 
 
 def places(request: Request):
-    """Every place with live jobs (countries, U.S. states, cities) and how many jobs each has, for the
-    place filter. A job in several places counts in each."""
+    """Every U.S. state and city with live jobs and how many each has, for the place filter. A job in several
+    places counts in each."""
     _params(request, ())
     return replies.cached(request, {"places": place_list.get()}, PLACES_TTL)
 

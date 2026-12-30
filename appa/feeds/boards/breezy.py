@@ -2,8 +2,9 @@
 
 GET https://{slug}.breezy.hr/json returns every published position on a company's board in one response:
 id, title, the human posting link, published date, employment type, locations (with remote/hybrid
-details), department, the posted salary text and the company name. It has no description, so describe()
-reads the posting page once and takes the schema.org JobPosting description Breezy embeds for Google Jobs.
+details and a country, {"name": "United States", "id": "US"}), department, the posted salary text and the company
+name. It has no description, so detail() reads the posting page once and takes the schema.org JobPosting Breezy
+embeds for Google Jobs. That block states the country of the first location only.
 The board's robots.txt allows both paths; the feed is what Breezy's own careers widget reads.
 """
 
@@ -17,7 +18,7 @@ from urllib.parse import quote, urlparse
 
 from bs4 import BeautifulSoup
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_json, get_text
 from appa.sources.text import html_to_text, mark_hidden
 
@@ -60,6 +61,7 @@ _TYPES = {
     "perDiem": "part_time",
     "volunteer": "volunteer",
 }
+_PAGE_PLACES = re.compile(r'<li class="location">(.*?)</li>', re.S)  # "San Jose, CA / Austin, TX" on a posting page
 _REMOTE = {"remote": "yes", "remote-location": "yes", "hybrid": "hybrid"}
 _RANK = ["", "no", "hybrid", "yes"]  # the most remote location wins
 MAX_DESC = 100_000
@@ -85,16 +87,29 @@ def _day(v) -> date | None:
         return None
 
 
+def _place(loc: dict) -> tuple[str, str]:
+    """(place name, country code) of one location. Breezy names a place abroad with the country's code
+    ("Raipur, IN"), which reads as a U.S. state, so the country's name takes its place."""
+    name = str(loc.get("name") or "").strip()
+    country = loc.get("country") if isinstance(loc.get("country"), dict) else {}
+    code, full = str(country.get("id") or "").strip(), str(country.get("name") or "").strip()
+    if code != "US" and full:
+        name = name.removesuffix(f", {code}")
+        if full.lower() not in name.lower():
+            name = f"{name}, {full}" if name else full
+    return name, code or full.replace(",", "")
+
+
 def _location(p: dict) -> tuple[str, list[str], str]:
-    """(location text, country names, remote hint) from the position's locations."""
+    """(location text, country codes, remote hint) from the position's locations."""
     locs = [x for x in (p.get("locations") or [p.get("location")]) if isinstance(x, dict)]
     names, countries, remote = [], [], ""
     for loc in locs:
-        if loc.get("name") and loc["name"] not in names:
-            names.append(str(loc["name"]))
-        c = (loc.get("country") or {}).get("name") if isinstance(loc.get("country"), dict) else None
-        if c and c not in countries:
-            countries.append(str(c))
+        name, country = _place(loc)
+        if name and name not in names:
+            names.append(name)
+        if country and country not in countries:
+            countries.append(country)
         kind = loc["remote_details"].get("value") if isinstance(loc.get("remote_details"), dict) else None
         r = _REMOTE.get(str(kind)) or ("yes" if loc.get("is_remote") else "no" if loc.get("is_remote") is False else "")
         remote = max(remote, r, key=_RANK.index)
@@ -197,14 +212,29 @@ def _job_posting(page: str) -> dict | None:
     return None
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text from its page's JobPosting data, hidden text flagged ("" when absent)."""
+def detail(listing: Listing) -> Detail:
+    """The posting's full text and country from its page's JobPosting data (one request), hidden text flagged.
+
+    The country is left out when the page names several places, since the data covers only the first."""
     page, _ = get_text(posting_url(listing.url))
-    jp = _job_posting(page)
-    if not jp or not isinstance(jp.get("description"), str):
-        return ""
-    text, hidden = html_to_text(jp["description"])
-    return mark_hidden(text, hidden)[:MAX_DESC]
+    jp = _job_posting(page) or {}
+    raw = jp.get("description")
+    text, hidden = html_to_text(raw if isinstance(raw, str) else "")
+    place = jp.get("jobLocation") if isinstance(jp.get("jobLocation"), dict) else {}
+    address = place.get("address") if isinstance(place.get("address"), dict) else {}
+    country = address.get("addressCountry")
+    country = country.get("name") if isinstance(country, dict) else country
+    country = country.strip() if isinstance(country, str) else ""
+    m = _PAGE_PLACES.search(page)
+    several = " / " in m.group(1) if m else False
+    return Detail(
+        text=mark_hidden(text, hidden)[:MAX_DESC], hints={"country": country} if country and not several else {}
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text (see detail), "" when its page has none."""
+    return detail(listing).text
 
 
 BOARD = register_board(
@@ -213,6 +243,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="vagaro",
         public_use="allowed",
         terms="Public use: allowed, "

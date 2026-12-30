@@ -3,10 +3,10 @@
 GET https://app.jazz.co/feeds/export/jobs/{slug} returns every open job on a company's JazzHR career page
 ({slug}.applytojob.com) in one response: <company>, then one <job> per posting with <id>
 (job_YYYYMMDDhhmmss_XXXX, the created time is in the id), <title>, <department>, <url> (the
-applytojob.com apply page), <city>/<state>/<country>, <type>, <experience> and <description> (HTML in
-CDATA). JazzHR publishes this feed for job-board syndication; there is no paging and no login. An unknown
-slug is a 404 with an empty body. The {slug}.applytojob.com/apply/jobs/feed URL only redirects, so the
-app.jazz.co URL is used. Poll about daily per board.
+applytojob.com apply page), <city>/<state>/<country> (the country's name, on every job), <type>, <experience>
+and <description> (HTML in CDATA). JazzHR publishes this feed for job-board syndication; there is no paging and
+no login. An unknown slug is a 404 with an empty body. The {slug}.applytojob.com/apply/jobs/feed URL only
+redirects, so the app.jazz.co URL is used. Poll about daily per board.
 """
 
 from __future__ import annotations
@@ -86,6 +86,12 @@ def _apply_url(raw: str, slug: str) -> tuple[str, str | None]:
     return raw, (m[1] if m else None)
 
 
+def _country(j) -> str:
+    """The job's country by name. Commas separate countries in a hint, so "Korea, Republic of" is turned round."""
+    first, _, rest = _text(j, "country").partition(",")
+    return " ".join(f"{rest} {first}".replace(",", " ").split())
+
+
 def _hints(j, location: str) -> dict[str, str]:
     """The facts the job states, under HINT_KEYS names."""
     etype, level = _text(j, "type").lower(), _text(j, "experience").lower()
@@ -93,7 +99,7 @@ def _hints(j, location: str) -> dict[str, str]:
         "employment_type": _TYPES.get(etype, ""),
         "level": _LEVELS.get(level, ""),
         "category": _text(j, "department"),
-        "country": _text(j, "country"),
+        "country": _country(j),
         "remote": "yes" if "remote" in location.lower() else "",
     }
 
@@ -110,7 +116,9 @@ def _listing(j, slug: str, company: str) -> Listing:
     if not _ID.fullmatch(jid) or len(jid) > 100:
         raise ValueError(f"bad jazzhr job id: {jid[:30]!r}")
     url, code = _apply_url(_text(j, "url"), slug)
-    location = ", ".join(x for x in (_text(j, "city"), _text(j, "state"), _text(j, "country")) if x)
+    country = _country(j)
+    location = ", ".join(x for x in (_text(j, "city"), _text(j, "state")) if x and x != country)
+    location = ", ".join(x for x in (location, country) if x)  # "Singapore", not "Singapore, Singapore"
     return Listing(
         company=company or slug,
         title=_text(j, "title"),

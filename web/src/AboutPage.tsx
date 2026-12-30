@@ -8,8 +8,8 @@ export function AboutPage() {
     <article className="prose">
       <h1>About appa</h1>
       <p className="lede">
-        appa reads employers' own career pages, so you see a job the day it goes up, and it tags each job only with
-        what the posting actually says.
+        appa is a job board for people starting out in the U.S.: new grads, entry level and interns. It reads
+        employers' own career pages, so you see a job the day it goes up.
       </p>
 
       <div className="notes">
@@ -28,14 +28,21 @@ export function AboutPage() {
       </div>
 
       <details className="fold">
+        <summary>Which jobs are here</summary>
+        <p>
+          Jobs in the U.S., in every field, that someone starting out can apply to. A job that is only for mid-level or
+          senior people is left out, and so is one that is only in another country. A job that just
+          says "Remote" stays. If a posting gives no level, it is here as "Unconfirmed", so you can decide.
+        </p>
+      </details>
+
+      <details className="fold">
         <summary>What each level means</summary>
         <dl className="terms">
           <dt>New grad</dt><dd>Says new grad, recent graduate, early career or class of 2026/27, or asks for no experience.</dd>
           <dt>Entry</dt><dd>Says entry level or junior, a level I title ("Analyst 1"), or asks for up to 2 years.</dd>
           <dt>Intern</dt><dd>Internships, co-ops, placements and working students.</dd>
-          <dt>Mid</dt><dd>Asks for 3 to 5 years, or a level II or III title.</dd>
-          <dt>Senior</dt><dd>Asks for 6+ years, or a senior, staff, principal, lead or director title.</dd>
-          <dt>Any level</dt><dd>Asks for a range from none to senior ("0–10 years"), so it shows under every level. A narrower range shows under each level it spans.</dd>
+          <dt>Any level</dt><dd>Asks for a range that starts at none ("0–10 years"), so it shows under New grad and Entry.</dd>
           <dt>Mixed</dt><dd>An entry title that asks for 3+ years. Both facts are shown.</dd>
           <dt>Unconfirmed</dt><dd>The posting gives no level and no years.</dd>
         </dl>

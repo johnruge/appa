@@ -49,6 +49,69 @@ def test_describe_uses_detail(feed_http, load_fixture):
     assert board.describe(Listing(company="K", title="x", url="https://example.com/careers/370")) == ""
 
 
+def test_country_from_list_only_when_it_is_the_same_place(feed_http):
+    """Rows as BambooHR returns them: on-site rows have no country, remote ones have only an atsLocation."""
+    none = {"country": None, "state": None, "province": None, "city": None}
+    rows = [
+        ({"city": "Bedford", "state": "Massachusetts"}, none),
+        (
+            {"city": None, "state": None},
+            {**none, "country": "United States", "state": "Massachusetts", "city": "Bedford"},
+        ),
+        (
+            {"city": "Surrey", "state": "British Columbia"},
+            {**none, "country": "Canada", "state": "British Columbia", "city": "Surrey"},
+        ),
+        (
+            {"city": "Boston", "state": "Massachusetts"},
+            {**none, "country": "Canada", "city": "Regina"},
+        ),  # another place
+        # one half in each: the same place
+        ({"city": "Surrey", "state": None}, {**none, "country": "Canada", "province": "Ontario", "city": "Surrey"}),
+        ({"city": "New York", "state": "New York"}, none),
+        ({"city": "x", "state": "x"}, none),  # a filler an employer typed
+    ]
+    feed_http[f"{BASE}/company-info"] = INFO
+    feed_http[f"{BASE}/list"] = {
+        "result": [
+            {"id": str(i), "jobOpeningName": "SWE", "location": loc, "atsLocation": ats}
+            for i, (loc, ats) in enumerate(rows)
+        ]
+    }
+    assert [(x.location, x.hints.get("country")) for x in board.fetch("kiln")] == [
+        ("Bedford, Massachusetts", None),
+        ("Bedford, Massachusetts, United States", "United States"),
+        ("Surrey, British Columbia, Canada", "Canada"),
+        ("Boston, Massachusetts", None),
+        ("Surrey, Ontario, Canada", "Canada"),
+        ("New York, New York", None),
+        ("", None),
+    ]
+
+
+def test_detail_states_country_place_and_pay(feed_http, load_fixture):
+    _routes(feed_http, load_fixture)
+    intern = next(x for x in board.fetch("kiln") if x.ats_job_id == "370")
+    assert "country" not in intern.hints  # the list has only "Lehi", "Utah"
+    before = len(feed_http.calls)
+    got = board.detail(intern)
+    assert len(feed_http.calls) == before + 1
+    assert got.hints["country"] == "United States" and got.location == "Lehi, Utah, United States"
+    assert got.hints["salary"] == "$20/hr" and got.hints["employment_type"] == "internship"
+    assert got.text == board.describe(intern) and board.BOARD.detail is board.detail
+    remote = {
+        "location": {"city": None, "state": None, "postalCode": None, "addressCountry": None},
+        "atsLocation": {"country": "United States", "countryId": "1", "state": None, "city": None},
+        "locationType": "1",
+        "compensation": "Competitive",
+        "description": "<p>Build.</p>",
+    }
+    feed_http[f"{BASE}/792/detail"] = {"result": {"jobOpening": remote}}
+    got = board.detail(Listing(company="K", title="x", url=f"{BASE}/792", location="United States"))
+    assert got.hints == {"country": "United States", "remote": "yes"} and got.location == ""  # nothing new
+    assert board.detail(Listing(company="K", title="x", url="https://example.com/careers/370")).hints == {}
+
+
 def test_describe_flags_hidden_text(feed_http):
     feed_http[f"{BASE}/9/detail"] = {
         "result": {

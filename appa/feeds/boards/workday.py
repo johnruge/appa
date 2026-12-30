@@ -6,10 +6,12 @@ empty search, which Workday returns newest first, so every kind of job is read (
 title query matches). Big boards list thousands of postings: paging stops at MAX_PAGES, at
 opts.max_results, or as soon as a whole page is already known (`seen`) or older than opts.since; read()
 says whether the read reached the end of the board. With opts.us_only it applies the board's own
-"United States" country facet when the board has one. posted_at comes from postedOn ("Posted 3 Days
-Ago"; "30+ Days Ago" stays unknown). Search rows carry no description:
-describe() reads one posting's text from the detail endpoint. Applying needs a Workday account, so appa
-hands those back to the owner; discovery is still worth it.
+"United States" country facet when the board has one. The facet matches every place a job is in, so a job
+in Zurich and Cambridge, MA is returned too. Boards without the facet (Brown University Health) say nothing
+about the country in the search: rows carry a site name or "3 Locations". posted_at comes from postedOn
+("Posted 3 Days Ago"; "30+ Days Ago" stays unknown). Search rows carry no description: detail() reads one
+posting's text, country and full list of places from the detail endpoint. Applying needs a Workday account,
+so appa hands those back to the owner; discovery is still worth it.
 """
 
 from __future__ import annotations
@@ -21,15 +23,17 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from urllib.parse import quote, unquote, urlparse
 
-from appa.feeds import BoardFeed, FeedOptions, Listing, register_board
+from appa.feeds import BoardFeed, Detail, FeedOptions, Listing, register_board
 from appa.sources.http import get_json, post_json
 from appa.sources.text import html_to_text, mark_hidden
+from appa.tags import place
 
 PAGE = 20  # Workday's page size limit
 MAX_PAGES = 100  # 2,000 postings per read
 PAUSE = 1.0  # seconds between requests
 BACKOFF = 3.0  # seconds before retrying a page of stub rows
 MAX_DESC = 100_000
+MAX_LOCATION = 500  # what a Listing's location holds
 HEADERS = {"Accept": "application/json"}
 US_NAMES = ("united states", "united states of america")
 
@@ -51,6 +55,7 @@ _REMOTE = {
     "on site": "no",
     "office": "no",
 }
+_TIME = {"full time": "full_time", "part time": "part_time"}
 
 
 def parse_slug(slug: str) -> tuple[str, str, str]:
@@ -275,8 +280,51 @@ def fetch(slug: str, opts: FeedOptions | None = None, seen: Collection[str] = ()
     return read(slug, opts, seen).listings
 
 
-def describe(listing: Listing) -> str:
-    """The posting's full text, from Workday's detail endpoint (one request)."""
+def _others(info: dict) -> list[str]:
+    """The posting's places after its main one, each on one line."""
+    more = info.get("additionalLocations")
+    return [" ".join(x.split()) for x in (more if isinstance(more, list) else []) if isinstance(x, str) and x.strip()]
+
+
+def _country(info: dict, listed: str) -> str:
+    """The posting's countries: the one the page states, the ones its other places name, and what the list said.
+
+    The page states only the first place's country. A job in Zurich and Cambridge, MA says "Switzerland" there, so
+    the other places' text is read too: "Switzerland, US". When one of them can't be read and none is in the U.S.,
+    nothing is claimed, because this hint replaces the list's: the board's own U.S. facet may have listed the job."""
+    got = info.get("country")
+    name = str((got.get("descriptor") if isinstance(got, dict) else "") or "").strip()
+    if "," in name:  # "Korea, Republic of" -> "Republic of Korea": commas separate countries in a hint
+        first, rest = name.split(",", 1)
+        name = f"{rest.strip()} {first.strip()}".replace(",", "")
+    others = [place.country_region(x, "")[0] for x in _others(info)]
+    named: dict[str, str] = {}  # ISO code (else the name) -> the name to show
+    for n in (name, *(x.strip() for x in listed.split(",")), *others):
+        if n:
+            code = place.COUNTRIES.get(n.lower(), n)
+            named.setdefault(code, "United States" if n.lower() in US_NAMES else n)
+    if "US" not in named and others and (not name or None in others):
+        return ""
+    return ", ".join(named.values())
+
+
+def _places(info: dict) -> str:
+    """Every place the posting lists, the main one first, "; " between them (cut after a whole place)."""
+    main = info.get("location")
+    out = ""
+    for x in dict.fromkeys(x for x in [" ".join(main.split()) if isinstance(main, str) else "", *_others(info)] if x):
+        joined = f"{out}; {x}" if out else x
+        if len(joined) > MAX_LOCATION:
+            break
+        out = joined
+    return out
+
+
+def detail(listing: Listing) -> Detail:
+    """The posting's text, country and places, from Workday's detail endpoint (one request).
+
+    The page states the country of the first place only. additionalLocations may be in other countries and come
+    as plain text ("Dublin-Baggot Street, Ireland"), so the location lists them all; see _country."""
     got = _parts(listing.url)
     if not got or not got[3] or got[3][0] != "job":
         raise ValueError("not a Workday posting link")
@@ -286,11 +334,26 @@ def describe(listing: Listing) -> str:
     path = "/".join(quote(unquote(s), safe="") for s in rest)
     data = get_json(f"{_api(tenant, wd, site)}/{path}", headers=HEADERS)
     info = data.get("jobPostingInfo") if isinstance(data, dict) else None
-    raw = str((info or {}).get("jobDescription") or "")
-    if not raw:
-        return ""
-    text, hidden = html_to_text(raw)
-    return mark_hidden(text, hidden)[:MAX_DESC]
+    if not isinstance(info, dict):
+        return Detail()
+    raw = str(info.get("jobDescription") or "")
+    text = mark_hidden(*html_to_text(raw))[:MAX_DESC] if raw else ""
+    hints = {
+        "country": _country(info, listing.hints.get("country", "")),
+        "remote": _REMOTE.get(str(info.get("remoteType") or "").strip().lower(), ""),
+        "employment_type": _TIME.get(str(info.get("timeType") or "").strip().lower(), ""),
+    }
+    places = _places(info)
+    return Detail(
+        text=text,
+        hints={k: v for k, v in hints.items() if v},
+        location="" if places == listing.location else places,
+    )
+
+
+def describe(listing: Listing) -> str:
+    """The posting's full text (see detail)."""
+    return detail(listing).text
 
 
 BOARD = register_board(
@@ -299,6 +362,7 @@ BOARD = register_board(
         fetch=fetch,
         board_of=board_of,
         describe=describe,
+        detail=detail,
         example="salesforce:wd12:External_Career_Site",
         public_use="allowed",
         terms="Public use: allowed, an employer's own board on its ATS: show facts and link to the employer's "

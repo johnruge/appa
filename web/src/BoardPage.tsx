@@ -93,7 +93,7 @@ export function BoardPage({ search }: { search: string }) {
   return (
     <>
       <header className="intro">
-        <h1>Find jobs the day they're posted.</h1>
+        <h1>New grad and entry-level jobs in the U.S., the day they're posted.</h1>
         <p className="small"><Freshness /></p>
       </header>
       <form role="search" action="/" method="get" onSubmit={submit}>

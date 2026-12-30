@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import re
 
+from appa.tags import world
 from appa.tags.text import around, sentence
+from appa.tags.world import COUNTRIES
 
 STATES = {
     "AL": "alabama", "AK": "alaska", "AZ": "arizona", "AR": "arkansas", "CA": "california", "CO": "colorado",
@@ -33,27 +35,13 @@ CITIES = {
     "mountain view": "CA", "sunnyvale": "CA", "menlo park": "CA", "santa clara": "CA", "redwood city": "CA",
     "san mateo": "CA", "oakland": "CA", "berkeley": "CA", "irvine": "CA", "cupertino": "CA", "new york": "NY",
     "new york city": "NY", "nyc": "NY", "brooklyn": "NY", "manhattan": "NY", "seattle": "WA", "bellevue": "WA",
+    "bronx": "NY", "the bronx": "NY",
     "redmond": "WA", "chicago": "IL", "austin": "TX", "houston": "TX", "dallas": "TX", "san antonio": "TX",
     "boston": "MA", "denver": "CO", "atlanta": "GA", "miami": "FL", "philadelphia": "PA", "pittsburgh": "PA",
     "phoenix": "AZ", "salt lake city": "UT", "minneapolis": "MN", "detroit": "MI", "nashville": "TN",
     "washington, d.c.": "DC", "washington d.c.": "DC", "washington dc": "DC",
 }  # fmt: skip
 
-COUNTRIES = {
-    "us": "US", "usa": "US", "u.s.": "US", "u.s.a.": "US", "united states": "US", "united states of america": "US",
-    "uk": "GB", "gb": "GB", "united kingdom": "GB", "england": "GB", "scotland": "GB",
-    "wales": "GB", "great britain": "GB", "canada": "CA", "germany": "DE", "deutschland": "DE", "france": "FR",
-    "spain": "ES", "portugal": "PT", "italy": "IT", "netherlands": "NL", "ireland": "IE", "india": "IN",
-    "australia": "AU", "japan": "JP", "mexico": "MX", "brazil": "BR", "colombia": "CO", "argentina": "AR",
-    "chile": "CL", "poland": "PL", "romania": "RO", "greece": "GR", "armenia": "AM", "azerbaijan": "AZ",
-    "kazakhstan": "KZ", "switzerland": "CH", "sweden": "SE", "norway": "NO", "denmark": "DK", "finland": "FI",
-    "austria": "AT", "belgium": "BE", "czechia": "CZ", "czech republic": "CZ", "israel": "IL",
-    "singapore": "SG", "china": "CN", "hong kong": "HK", "taiwan": "TW", "south korea": "KR", "korea": "KR",
-    "philippines": "PH", "vietnam": "VN", "indonesia": "ID", "new zealand": "NZ", "south africa": "ZA",
-    "nigeria": "NG", "egypt": "EG", "uae": "AE", "united arab emirates": "AE", "turkey": "TR", "ukraine": "UA",
-    "serbia": "RS", "croatia": "HR", "bulgaria": "BG", "hungary": "HU", "estonia": "EE", "lithuania": "LT",
-    "latvia": "LV", "pakistan": "PK", "costa rica": "CR", "peru": "PE", "uruguay": "UY",
-}  # fmt: skip
 # Big cities abroad. "IN - Jaipur" is India, not Indiana: a city here decides the country, and a two-letter
 # code beside it is then not read as a U.S. state.
 FOREIGN_CITIES = {
@@ -68,9 +56,12 @@ FOREIGN_CITIES = {
     "warsaw": "PL", "krakow": "PL", "kraków": "PL", "tel aviv": "IL", "sydney": "AU", "melbourne": "AU",
     "tokyo": "JP", "seoul": "KR", "são paulo": "BR", "sao paulo": "BR", "mexico city": "MX", "guadalajara": "MX",
     "buenos aires": "AR", "zurich": "CH", "zürich": "CH", "stockholm": "SE", "copenhagen": "DK",
+    "london": "GB", "rome": "IT", "milan": "IT", "moscow": "RU", "prague": "CZ", "brussels": "BE", "oslo": "NO",
+    "helsinki": "FI", "shanghai": "CN", "beijing": "CN", "shenzhen": "CN", "bangkok": "TH", "manila": "PH",
+    "dubai": "AE", "budapest": "HU", "bucharest": "RO", "kuala lumpur": "MY", "jakarta": "ID", "taipei": "TW",
 }  # fmt: skip
 # Names that are also a U.S. state: read as the country when alone, as the state only next to "US".
-AMBIGUOUS = {"georgia": "GE"}
+AMBIGUOUS = {"georgia": "GE"}  # in a source's country field; in a location it's the state, unless beside Tbilisi
 NOT_A_PLACE = re.compile(
     r"\b(?:remote|hybrid|on-?site|in-office|anywhere|worldwide|global|multiple locations|\d+ locations|various)\b", re.I
 )
@@ -251,18 +242,64 @@ def workplace(title: str, location: str, text: str, hint: str) -> tuple[str, str
     return "unknown", "", ""
 
 
+# "Olathe KS", "Atlanta GA USA", "Cambridge, MA USA": a city and state with no comma where one belongs.
+CITY_STATE = re.compile(r"^(.+?),?\s+([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?(?:,?\s+(?:USA?|U\.S\.A?\.?))?$")
+US_WORDS = re.compile(
+    r"\b(?:US|USA|United States|United States of America)\b|\bU\.S\.(?:A\.)?|\bus[- ](?:remote|only|based)\b"
+)
+COUNTRY_LAST = re.compile(r"(?<!\bnew )\b(" + "|".join(re.escape(k) for k in COUNTRIES if len(k) > 3) + r")$")
+_LONG = sorted((k for k in COUNTRIES if len(k) > 3 and COUNTRIES[k] != "US"), key=len, reverse=True)
+COUNTRY_WORDS = re.compile(
+    r"(?<![\w-])(?<!\bnew )(" + "|".join(re.escape(k) for k in _LONG) + r"|UK|UAE|KSA)(?![\w-])", re.I
+)
+_STATE_NAMES = sorted((n for n in STATE_BY_NAME if n not in ("georgia", "washington")), key=len, reverse=True)
+STATE_WORDS = re.compile(r"\b(" + "|".join(_STATE_NAMES) + r")\b", re.I)
+SEPARATORS = re.compile(r"\s*[()\[\]>:]\s*|\s*[-–—]\s+|(?<=[A-Za-z])-(?=[A-Z])|\s*\b(?:Remote|Hybrid) in\b\s*")
+MODE_WORDS = re.compile(r"\b(?:fully |100% )?(?:remote|hybrid|on-?site|in-office|virtual|work from home)\b", re.I)
+# Capitalised words in a location that are also a big city's name.
+NOT_THE_CITY = {
+    "sale", "toyota", "natal", "serra", "klein", "warder", "salta", "santos", "corona", "meads", "batman", "perm",
+    "victoria", "surrey", "florence", "santa ana", "concord", "essen", "palma", "aurora", "columbia",
+}  # fmt: skip
+
+
+def _bits(part: str) -> tuple[str, list[str]]:
+    """One location string with its separators made commas, and the pieces between them."""
+    p = " ".join(SEPARATORS.sub(",", part).split()).strip(" ,")
+    p = re.sub(r",\s*(?=\d{5}(?:-\d{4})?\b)", " ", p)  # "Lebanon, TN, 37090": the ZIP goes with the state
+    return p, [b.strip(" .") for b in re.split(r"[,|/]", p) if b.strip(" .")]
+
+
 def _one_place(part: str) -> tuple[str | None, str | None]:
     """The (country, state) one location string names, or (None, None) when it isn't clear."""
-    p = " ".join(re.sub(r"\s*[()]\s*|\s+-\s+|(?<=[A-Za-z])-(?=[A-Z])", ",", part).split()).strip(" ,")
+    p, bits = _bits(part)
     if not p:
         return None, None
     low = p.lower()
-    if low in AMBIGUOUS:
-        return AMBIGUOUS[low], None
     if low in CITIES:
         return "US", CITIES[low]
-    bits = [b.strip(" .") for b in re.split(r"[,|/]", p) if b.strip(" .")]
+    if m := CITY_STATE.match(p):  # "Olathe KS", but also "Mexico, MO", "Melbourne, FL" and "Darmstadt, DE"
+        name, st = m.group(1).strip(" ,"), m.group(2)
+        c = world.city(name)
+        if c and st in STATES and st in c.states:
+            return "US", st
+        if c and c.country == st and not c.states:
+            return st, None  # Germany, not Delaware
+        if st in STATES and name.lower() in COUNTRIES and COUNTRIES[name.lower()] != "US":
+            return "US", st  # "Jamaica, NY": a country's name before a state is a U.S. town
+    if len(bits) == 2 and bits[0] in STATES and (c := world.city(bits[1])) and c.country == bits[0]:
+        return bits[0], None  # "ID - Jakarta"
+    country, state = _by_the_bits(bits, low)
+    return (country, state) if country or state else _by_words(p, bits)
+
+
+def _by_the_bits(bits: list[str], low: str) -> tuple[str | None, str | None]:
+    """The place its comma-separated pieces spell out: countries, U.S. states and well-known cities."""
     country, state = None, None
+    for b in bits:  # "CA-Quebec-Mirabel" is in Canada, but "Ontario, CA" is a town in California
+        c = world.REGIONS.get(b.lower())
+        if c in bits and not ((town := world.city(b)) and c in town.states):
+            return c, None
     for b in bits:
         bl = b.lower()
         if bl in COUNTRIES:
@@ -272,9 +309,17 @@ def _one_place(part: str) -> tuple[str | None, str | None]:
             country = c
     if not country:
         # "Hyderabad Telangana India": a country name at the very end
-        m = re.search(r"\b(" + "|".join(re.escape(k) for k in COUNTRIES if len(k) > 3) + r")$", low)
+        m = COUNTRY_LAST.search(low)
         if m:
             country = COUNTRIES[m.group(1)]
+    here = {st for b in bits if (st := b if b in STATES else STATE_BY_NAME.get(b.lower()))}
+    for i, b in enumerate(bits if country in (None, "US") else ()):
+        # "Athens, Georgia", "Dublin, Dublin GA": a city of that name is in the state beside it
+        if b.lower() in STATE_BY_NAME or (i and b.lower() in world.REGIONS):  # "Toronto, Ontario, CA"
+            continue
+        c = world.city(b)
+        if c and len(near := here & c.states) == 1:
+            return "US", next(iter(near))
     abroad = {FOREIGN_CITIES[b.lower()] for b in bits if b.lower() in FOREIGN_CITIES}
     if abroad:
         if len(abroad) > 1 or (country and country not in abroad):
@@ -286,12 +331,14 @@ def _one_place(part: str) -> tuple[str | None, str | None]:
         m = re.fullmatch(r"([A-Z]{2})(?:\s+\d{5}(?:-\d{4})?)?", b)
         if m and m.group(1) in STATES and country in (None, "US"):
             code = m.group(1)
-        elif bl in STATE_BY_NAME and not (bl == "georgia" and country != "US"):
+        elif bl == "georgia" and any((c := world.city(x)) and c.country == "GE" for x in bits):
+            return "GE", None
+        elif bl in STATE_BY_NAME:
             if bl == "washington" and i == 0 and len(bits) > 1:
                 continue  # "Washington, District of Columbia": the first word is the city
             code = STATE_BY_NAME[bl]
-        elif bl in CITIES and country in (None, "US"):
-            code = CITIES[bl]
+        elif bl in CITIES and country in (None, "US") and not any(x in world.CODES for x in bits):
+            code = CITIES[bl]  # ("Sainte-Anne-de-Bellevue, QC" isn't Bellevue, Washington)
         if code:
             if state and state != code:
                 return country, None
@@ -299,6 +346,52 @@ def _one_place(part: str) -> tuple[str | None, str | None]:
     if state and country in (None, "US"):
         return "US", state
     return country, None
+
+
+def _by_words(p: str, bits: list[str]) -> tuple[str | None, str | None]:
+    """The place a string names in some looser way ("US TX CCRF Trucks", "India Office", "Tampa", "Bloom Austin
+    HQ"), or (None, None). Asked only when its pieces don't spell a place out."""
+    bits = [b for x in bits if (b := MODE_WORDS.sub("", x).strip(" .,-"))]
+    abroad = {_country_word(m) for m in COUNTRY_WORDS.finditer(p)}
+    if (first := re.match(r"([A-Z]{2,3})\s+[A-Z]", p)) and first.group(1) in world.CODES:
+        abroad.add(world.CODES[first.group(1)])  # "GB East Kilbride"
+    if US_WORDS.search(p):
+        if abroad:
+            return None, None  # "Remote (United States | Canada)": places() reads each one
+        state = next((t for t in re.findall(r"\b[A-Z]{2}\b", p) if t in STATES), None)
+        named = STATE_WORDS.search(p)
+        return "US", state or (STATE_BY_NAME[named.group(1).lower()] if named else None)
+    if len(abroad) == 1:
+        return next(iter(abroad)), None
+    if abroad:
+        return None, None
+    states = [b for b in bits if b in STATES]
+    if states and len(states) == len(bits):
+        return "US", states[0] if len(states) == 1 else None  # "IL, MO, KS": several states
+    regions = {world.REGIONS[b.lower()] for b in bits if b.lower() in world.REGIONS}
+    if len(bits) > 1 and "victoria" in (b.lower() for b in bits[1:]):
+        regions.add("AU")
+    codes = {world.CODES[b] for b in bits if b in world.CODES} if len(bits) > 1 else set()
+    known = [c for b in bits if not (len(b) <= 3 and b.isupper()) and (c := world.city(b)) and c.country]
+    where = regions | codes or {c.country for c in known}  # "Waterloo, Ontario" isn't Waterloo, Iowa
+    if len(where) == 1:
+        country = next(iter(where))
+        named = {c.state for c in known if c.state and c.country == country}
+        return country, next(iter(named)) if country == "US" and len(named) == 1 else None
+    if where:
+        return None, None
+    if named := STATE_WORDS.search(p):
+        return "US", STATE_BY_NAME[named.group(1).lower()]  # "Madison Wisconsin", "Alabama Remote"
+    cities = [m.group(1) for m in world.big_cities().finditer(p)]
+    cities = [c for c in cities if c[0].isupper() and c.lower() not in NOT_THE_CITY]
+    # "Hamilton Medical Center": a city abroad with an American namesake proves nothing inside other words
+    found = {(c.country, c.state) for name in cities if (c := world.city(name)) and (c.country == "US" or not c.states)}
+    return next(iter(found)) if len(found) == 1 else (None, None)
+
+
+def _country_word(m: re.Match) -> str:
+    """The country a COUNTRY_WORDS match names."""
+    return COUNTRIES[m.group(1).lower()]
 
 
 # A country the title or text names for the job: "Remote — Canada", "Location: Canada", "(New graduates: Canada)".
@@ -310,14 +403,13 @@ TEXT_COUNTRY = re.compile(
 TITLE_COUNTRY = re.compile(r"\b(" + "|".join(re.escape(k) for k in COUNTRIES if len(k) > 3) + r")\b", re.I)
 
 
-def named_countries(title: str, text: str) -> set[str]:
-    """The countries the title (by name) or a "Remote — X" / "Location: X" line names for the job."""
-    out = {COUNTRIES[m.group(1).lower()] for m in TITLE_COUNTRY.finditer(title or "")}
-    for m in TEXT_COUNTRY.finditer(text or ""):
-        name = (m.group(1) or m.group(2) or "").strip(" .").lower()
-        if name in COUNTRIES:
-            out.add(COUNTRIES[name])
-    return out
+def named_countries(title: str, text: str, location: str = "") -> set[str]:
+    """The countries the title (by name) or a "Remote — X" / "Location: X" line names for the job. A name the
+    location has too is no contradiction of it ("Holland, MI" and "Banker (Holland, MI)")."""
+    names = {m.group(1).lower() for m in TITLE_COUNTRY.finditer(title or "")}
+    names |= {(m.group(1) or m.group(2) or "").strip(" .").lower() for m in TEXT_COUNTRY.finditer(text or "")}
+    here = set(re.findall(r"[^\W\d_]+", (location or "").lower()))
+    return {COUNTRIES[n] for n in names if n in COUNTRIES and not set(n.split()) <= here}
 
 
 def country_region(location: str, hint: str, title: str = "", text: str = "") -> tuple[str | None, str | None, str]:
@@ -328,15 +420,24 @@ def country_region(location: str, hint: str, title: str = "", text: str = "") ->
     """
     country, region, where = _country_region(location, hint)
     if country:
-        named = named_countries(title, text)
+        named = named_countries(title, text, location)
         if named and country not in named:
             return None, None, ""
     return country, region, where
 
 
+# "San Francisco, CA, New York, NY", "Austin TX, London UK": each city goes with the state after it.
+STATE_THEN_MORE = re.compile(r"(?<=[a-z,] )([A-Z]{2}),\s+(?=[A-Z][a-z])")
+
+
 def _parts(location: str) -> list[str]:
     """The separate places a location lists ("SF, CA; New York, NY" is two)."""
-    return [x for x in re.split(r";|\n|\s+or\s+|\s+&\s+|\s+/\s+|\s+·\s+", location or "") if x.strip()]
+    text = location or ""
+    if "|" in text and "," in text:  # "San Francisco, CA | New York City, NY", but not "Chicago | IL"
+        text = text.replace("|", ";")
+    if len([m for m in STATE_THEN_MORE.finditer(text) if m.group(1) in STATES]) >= 1:
+        text = STATE_THEN_MORE.sub(lambda m: m.group(1) + ("; " if m.group(1) in STATES else ", "), text)
+    return [x for x in re.split(r";|\n|\s+or\s+|\s+OR\s+(?=[A-Z][a-z])|\s+&\s+|\s+/\s+|\s+·\s+", text) if x.strip()]
 
 
 def _hint_country(hint: str) -> str | None:
@@ -346,7 +447,34 @@ def _hint_country(hint: str) -> str | None:
         return None
     h = hints[0].strip()
     code = h.upper() if re.fullmatch(r"[A-Za-z]{2}", h) else None
+    if code and code not in world.ISO:
+        return "US" if code in STATES else None  # "NV": the source put the state there
     return COUNTRIES.get(h.lower()) or AMBIGUOUS.get(h.lower()) or code
+
+
+# Countries whose code is also a state's, and that post far more jobs than a source mistakes one for the other.
+_LIKELY = {"CA", "DE", "IN", "IL", "CO", "ID", "AR"}
+
+
+def source_country(location: str, hint: str) -> str | None:
+    """The country the source's own field names, or None. A code that is also a state's ("PA" is Panama) is read as
+    the state when the location ends in it too and nothing there is in that country."""
+    c = _hint_country(hint)
+    if c not in STATES or c == "PR":
+        return c
+    for part in _parts(location):
+        _, bits = _bits(part)
+        if c not in bits:
+            continue
+        rest = [b for b in bits if b != c]
+        if any(c in (world.REGIONS.get(b.lower()), COUNTRIES.get(b.lower()), world.CODES.get(b)) for b in rest):
+            return c  # "Windsor, ON, CA"
+        known = [k for b in rest if (k := world.city(b))]
+        if any(k.country == "US" and c in k.states for k in known):
+            return "US"  # "San Jose, CA"
+        if c not in _LIKELY and not any(k.country == c for k in known):
+            return "US"  # "Tobyhanna Army Depot, PA"
+    return c
 
 
 def _country_region(location: str, hint: str) -> tuple[str | None, str | None, str]:
@@ -356,7 +484,9 @@ def _country_region(location: str, hint: str) -> tuple[str | None, str | None, s
     found = [f for f in found if f != (None, None)]
     countries = {c for c, _ in found if c}
     states = {s for _, s in found if s}
-    hint_c = _hint_country(hint)
+    hint_c = source_country(location, hint)
+    if hint_c and hint_c != "US" and "US" in countries and len(found) > 1:
+        return None, None, ""  # the source names the first of several places, and one is in the U.S.
     if hint_c and countries and countries != {hint_c}:
         return hint_c, None, f"source label: {hint}"  # the location and the source disagree: trust the source
     if len(countries) > 1:
@@ -388,9 +518,20 @@ AREA_WORDS = re.compile(
 _CITY = re.compile(r"[^\W\d_][^\W\d_ .'’-]*(?:[ .'’-]+[^\W\d_]+)*\.?")
 
 
+METRO = re.compile(r"^(?:greater )?(.+?)(?: metropolitan| metro) area$|^greater (.+?)(?: area)?$", re.I)
+
+
 def _named(text: str) -> str:
     """A city name as it should show: "SEATTLE" and "seattle" become "Seattle"; "McLean" stays."""
+    if m := METRO.match(text):  # "New York City Metropolitan Area"
+        text = m.group(1) or m.group(2)
     return CITY_NAMES.get(text.lower()) or (text.title() if text.islower() or text.isupper() else text)
+
+
+def _state(bit: str) -> str | None:
+    """The U.S. state a piece of a location names, by code (with or without a ZIP) or name, or None."""
+    code = re.match(r"[A-Z]{2}(?=$| \d{5})", bit)
+    return code.group() if code and code.group() in STATES else STATE_BY_NAME.get(bit.lower())
 
 
 def _is_area(bit: str) -> bool:
@@ -428,7 +569,8 @@ def _city(part: str, state: str | None, hinted: bool = False) -> str | None:
     fl = first.lower()
     if fl in CITY_NAMES:
         return CITY_NAMES[fl]
-    if NOT_A_PLACE.search(first) or REMOTE.search(first) or fl in COUNTRIES or fl in AMBIGUOUS:
+    town = state and COUNTRIES.get(fl) != "US" and _state(bits[1]) == state  # "Holland, MI"
+    if NOT_A_PLACE.search(first) or REMOTE.search(first) or ((fl in COUNTRIES or fl in AMBIGUOUS) and not town):
         return None
     if re.fullmatch(r"[A-Z]{2}", first):
         return None  # a state or country code
@@ -453,16 +595,16 @@ def places(location: str, hint: str, title: str = "", text: str = "") -> tuple[s
         out.add(country)
         if region:
             out.add(f"{country}-{region}")
-    hinted = _hint_country(hint)
-    allowed = {hinted} - {None} or named_countries(title, text)
+    hinted = source_country(location, hint)
+    allowed = {hinted} - {None} or named_countries(title, text, location)
     for part in _parts(location):
         if NOT_A_PLACE.fullmatch(part.strip(" ,()-")):
             continue
         c, s = _one_place(part)
         if not c and hinted and not s:
             c = hinted  # "London" from a source whose own field says United Kingdom
-        if not c or (allowed and c not in allowed):
-            continue
+        if not c or (allowed and c not in allowed and not (s and len(_parts(location)) > 1)):
+            continue  # (a U.S. city in a list of places counts, whatever the source's field says of the first)
         out.add(c)
         if s:
             out.add(f"{c}-{s}")

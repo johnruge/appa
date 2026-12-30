@@ -9,7 +9,7 @@ from datetime import date
 import httpx
 import pytest
 
-from appa.feeds import FeedOptions
+from appa.feeds import Detail, FeedOptions
 from appa.feeds.boards import adp_workforce_now as feed
 
 CID = "89da4960-4d45-4b46-b7aa-5959c5f71827"
@@ -74,6 +74,59 @@ def test_describe_reads_detail(feed_http, load_fixture):
     text = feed.describe(des)
     assert "Bill of Materials" in text and "<li>" not in text and "Women’s Hard Wovens" in text
     assert str(feed_http.calls[-1].url) == f"{API}/9201260019690_32?cid={CID}&lang=en_US"
+
+
+def _place(short: str, city: str = "", state: str = "") -> dict:
+    """One requisitionLocations entry, shaped like ADP's."""
+    address = {"cityName": city, "countrySubdivisionLevel1": {"codeValue": state}, "postalCode": ""}
+    return {"address": address, "aliasNames": [], "nameCode": {"shortName": short}}
+
+
+@pytest.mark.parametrize(
+    "places,location,country",
+    [
+        ([_place(" US")], "US", "US"),  # a job with no office
+        ([_place("Remote, US")], "Remote, US", "US"),
+        ([_place("Dallas, TX, Dallas, TX, US", "Dallas", "TX")], "Dallas, TX, US", "US"),
+        ([_place(" Toronto, ON, CA", "Toronto", "ON")], "Toronto, ON, CA", "CA"),
+        ([_place(" Austin, TX, US", "Austin", "TX"), _place(" Toronto, ON, CA", "Toronto", "ON")], None, "US, CA"),
+        ([_place("", "Irvine", "CA")], "Irvine, CA", None),  # California, not Canada
+        ([_place("Irvine, CA", "Irvine", "CA")], "Irvine, CA", None),
+        ([_place("HQ")], "HQ", None),  # a site's name, not a country's code
+        ([_place("TX")], "TX", None),
+        ([{"nameCode": {"shortName": "Tampa, FL, US"}, "address": "x"}], "Tampa, FL, US", "US"),
+        ([{"nameCode": {"shortName": "US"}, "address": {"countrySubdivisionLevel1": ["x"]}}], "US", "US"),
+        ([], "", None),
+    ],
+)
+def test_country_of_each_place(feed_http, load_fixture, places, location, country):
+    row = _row(load_fixture, "400_1", "9000") | {"requisitionLocations": places}
+    feed_http[LIST + "0"] = _page(load_fixture, total=1, rows=[row])
+    (x,) = feed.fetch(CID)
+    assert x.hints.get("country") == country
+    assert x.location == (location if location is not None else "Austin, TX, US; Toronto, ON, CA")
+
+
+def test_an_odd_row_doesnt_stop_the_board(feed_http, load_fixture):
+    rows = [_row(load_fixture, "400_1", "9000") | {"requisitionLocations": 5}, _row(load_fixture, "401_1", "9001")]
+    feed_http[LIST + "0"] = _page(load_fixture, total=2, rows=rows)
+    assert [x.source_ref for x in feed.fetch(CID)] == [f"{CID}:401_1"]
+
+
+def test_detail_states_country_and_place(feed_http, load_fixture):
+    feed_http[LIST + "0"] = load_fixture("adp_workforce_now.json")
+    des = feed.fetch(CID)[2]
+    feed_http[f"{API}/9201260019690_32"] = load_fixture("adp_workforce_now_detail.json")
+    d = feed.detail(des)
+    assert d.hints["country"] == "US" and d.hints["employment_type"] == "full_time"
+    assert d.hints["salary"] == "80000.00 to 90000.00 (USD) Annually"
+    assert d.location == ""  # the list already said it
+    assert feed.detail(des.model_copy(update={"location": ""})).location == "Los Angeles, CA, US"
+    assert d.text == feed.describe(des) and feed.BOARD.detail is feed.detail
+    # an extra field of the wrong type costs neither the text nor the country
+    odd = json.loads(load_fixture("adp_workforce_now_detail.json")) | {"workLevelCode": "x"}
+    feed_http[f"{API}/9201260019690_32"] = json.dumps(odd)
+    assert feed.detail(des) == Detail(text=d.text, hints={"country": "US"})
 
 
 def test_describe_flags_hidden_text_and_rejects_bad_refs(feed_http, load_fixture):
