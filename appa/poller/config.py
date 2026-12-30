@@ -76,6 +76,9 @@ class Settings:
     drop_batch: int = 1000  # jobs of levels appa doesn't keep that are dropped per pass
     points_batch: int = 2000  # postings whose main points are picked per pass (about half a second)
     points_rest: timedelta = timedelta(minutes=1)  # once every posting has its points, look for new ones this often
+    match_batch: int = 1000  # jobs whose words are written for résumé matching per pass (under a second)
+    match_rest: timedelta = timedelta(minutes=1)  # once every job has its row, look for new ones this often
+    read_batch: int = 32  # jobs the language model reads per pass (about 3 seconds on the server)
     words_every: timedelta = timedelta(minutes=10)  # appa.search.refresh_words at most this often
     idle_sleep: float = 30.0  # seconds the loop sleeps when nothing is due
 

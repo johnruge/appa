@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 
 from appa.search import BadQuery
 from appa.store import db
-from appa.web import replies
+from appa.web import matching, replies
 from appa.web.api import add_routes
 from appa.web.door import Door, trusted_from_env
 from appa.web.metrics import Metrics
@@ -23,8 +23,10 @@ log = logging.getLogger("appa.web")
 
 @asynccontextmanager
 async def _lifespan(app: FastAPI):
-    """Close the database pool when the server stops."""
+    """Keep the résumé-matching rows in memory while the server runs; close the database pool when it stops."""
+    matching.keeper.start()
     yield
+    matching.keeper.stop()
     db.close()
 
 
@@ -36,7 +38,7 @@ def _bad_query(_request, exc: BadQuery):
 def _http(_request, exc: HTTPException):
     """Framework errors (404, 405) in our error shape, without their own wording."""
     if exc.status_code == 405:
-        return replies.error(405, "method_not_allowed", "Only GET is supported.", {"Allow": "GET"})
+        return replies.error(405, "method_not_allowed", "That method isn't supported here.")
     if exc.status_code == 404:
         return replies.error(404, "not_found", "There is nothing here.")
     return replies.error(exc.status_code, "bad_request", "The request wasn't understood.")

@@ -1,4 +1,4 @@
-"""The public API's routes (all GET, JSON, no login). See docs/board-spec.md, "Interfaces".
+"""The public API's routes (JSON, no login; all GET but the last). See docs/board-spec.md, "Interfaces".
 
     /api/jobs        a page of jobs: {jobs, next_cursor, reading, total_estimate}
     /api/jobs/{id}   one job with its main points, evidence, dates, sources and when it was last checked
@@ -6,6 +6,7 @@
     /api/places      every U.S. state and city with live jobs, and its job count
     /api/stats       jobs live, new today, sources read in the last day, last read, and server counters
     /health          {"status": "ok"} when the database answers
+    POST /api/match  the jobs that fit a résumé, best first, under /api/jobs' filters (appa/web/matching.py)
 
 Every parameter is checked: an unknown, repeated or bad one is a 400 that says what to fix. Only
 facts and short quotes are served; the posting's whole text (job_text) is never read by this role or sent.
@@ -27,7 +28,7 @@ from psycopg import sql
 from appa.search import BadQuery, Query, facets, find
 from appa.search.engine import COLUMNS, TZ
 from appa.store import db
-from appa.web import replies
+from appa.web import matching, replies
 
 log = logging.getLogger("appa.web")
 
@@ -284,6 +285,11 @@ def health(request: Request):
     return replies.plain({"status": "ok"})
 
 
+async def match(request: Request):
+    """The jobs that fit the résumé in the body, best first, under the same filters as /api/jobs."""
+    return await matching.answer(request, lambda: _query(_params(request, (*FILTERS, "page", "limit"))))
+
+
 ROUTES = (
     ("/api/jobs", jobs),
     ("/api/jobs/{id}", job),
@@ -298,3 +304,4 @@ def add_routes(app: FastAPI) -> None:
     """Put every route above on the app (each must also be on the Door's public list)."""
     for path, handler in ROUTES:
         app.add_api_route(path, handler, methods=["GET"])
+    app.add_api_route("/api/match", match, methods=["POST"])

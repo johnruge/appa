@@ -4,9 +4,11 @@
   refuses to start if one isn't, so a new route is private unless someone decides otherwise.
 - A visitor is their address grouped by /24 (IPv4) or /64 (IPv6). X-Forwarded-For is believed only
   when the request came straight from the proxy hop named in TRUSTED_PROXY (Caddy).
-- Only GET is answered. There are no CORS headers at all: the page is served from the same origin.
+- Only the methods on the lists are answered: GET everywhere, and POST for /api/match, which changes nothing (a résumé
+  is too long, and too private, for an address). There are no CORS headers at all: the page is served from the same
+  origin, and other sites' pages can't send JSON here.
 - Errors never reveal internals. Logs hold the method, the route's pattern, the status and the time:
-  never the query string, never an address.
+  never the query string, never an address, never a body.
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ PUBLIC: dict[str, tuple[tuple[int, int], ...]] = {
     "GET /api/places": ((30, MINUTE), (1_000, DAY)),
     "GET /api/stats": ((30, MINUTE),),
     "GET /health": ((60, MINUTE),),
+    # Costly (up to a second of the processor). Every change of a filter or page asks again.
+    "POST /api/match": ((20, MINUTE), (400, DAY)),
 }
 # Routes that need an account. There are no accounts yet, so these are always refused.
 PROTECTED: frozenset[str] = frozenset()
@@ -112,6 +116,7 @@ class _Route:
     """A route's pattern, its compiled path, and whether it is public."""
 
     name: str  # "GET /api/jobs/{id}"
+    method: str  # "GET"
     path: str  # "/api/jobs/{id}"
     regex: re.Pattern
     public: bool
@@ -134,9 +139,9 @@ def check_routes(app, public=None, protected=None) -> list[_Route]:
                     problems.append(f"{name} is public but has no rate limit")
                     continue
                 limits = [Limiter(n, per) for n, per in public[name]]
-                out.append(_Route(name, route.path, route.path_regex, True, limits))
+                out.append(_Route(name, method, route.path, route.path_regex, True, limits))
             elif name in protected:
-                out.append(_Route(name, route.path, route.path_regex, False))
+                out.append(_Route(name, method, route.path, route.path_regex, False))
             else:
                 problems.append(f"{name} is on neither the public nor the protected list")
     if problems:
@@ -176,15 +181,18 @@ class Door:
 
     def _gate(self, scope) -> tuple[object | None, str]:
         """(a refusal to send, or None to go on; the route's pattern for the log)."""
-        if scope["method"] != "GET":
-            return replies.error(405, "method_not_allowed", "Only GET is supported.", {"Allow": "GET"}), "-"
+        path = scope["path"]
+        here = [r for r in self.routes if r.regex.match(path)]
+        route = next((r for r in here if r.method == scope["method"]), None)
+        if route is None and (here or scope["method"] != "GET"):
+            allow = ", ".join(sorted({r.method for r in here})) or "GET"
+            message = f"Only {allow} is supported here."
+            return replies.error(405, "method_not_allowed", message, {"Allow": allow}), "-"
         if len(scope.get("query_string", b"")) > MAX_QUERY_BYTES:
             return replies.error(414, "too_long", "The address is too long. Use fewer or shorter filters."), "-"
         key = client_key(scope, self.trusted)
         if not self.overall.allow(key):
             return _slow_down(int(self.overall.per)), "-"
-        path = scope["path"]
-        route = next((r for r in self.routes if r.regex.match(path)), None)
         if route is None:
             return replies.error(404, "not_found", "There is nothing here."), "-"
         if not route.public:

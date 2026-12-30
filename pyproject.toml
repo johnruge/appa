@@ -14,6 +14,8 @@ dependencies = [
     "psycopg-pool>=3.2",
     "fastapi>=0.115",
     "uvicorn>=0.32",
+    "numpy>=2.1",
+    "onnxruntime>=1.24",  # runs the small language model that matches résumés, on our own server (appa/match)
 ]
 
 [project.optional-dependencies]

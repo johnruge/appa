@@ -1,0 +1,132 @@
+"""The rows résumés are matched with: written once per job, read by the model once per posting."""
+
+import dataclasses
+
+import numpy as np
+from pollhelp import add_board, gh, read
+
+from appa.match.model import DIM
+from appa.poller import matching
+
+ABOUT = "Acme makes software for hospitals. " * 12
+
+
+class Counting:
+    """A model that counts what it was asked to read."""
+
+    def __init__(self):
+        self.read = []
+
+    def jobs(self, texts):
+        self.read += texts
+        return [np.full(DIM, 1 + len(self.read) % 100, np.int8).tobytes() for _ in texts]
+
+
+def _rows(pg, role="poller"):
+    """Every match row by job title and location."""
+    q = "SELECT j.title, j.location, m.* FROM job_match m JOIN jobs j ON j.id = m.job_id"
+    with pg.connect(role) as c:
+        return {(r["title"], r["location"]): r for r in c.execute(q)}
+
+
+def _load(poller, pg, board, listings, source=None):
+    """Read a board of these listings and pick their points; returns the board's id."""
+    board.jobs["acme"] = listings
+    source = source or add_board(pg)
+    read(poller, source)
+    poller.pick_points()
+    return source
+
+
+def test_a_posting_is_read_once_for_all_its_cities(poller, pg, board, clock):
+    text = ABOUT + "\nDuties\n- Fix bugs\n"
+    _load(poller, pg, board, [
+        gh(1, title="Analyst I", description=text, location="Boston, MA"),
+        gh(2, title="Analyst I", description=text, location="Austin, TX"),
+        gh(3, title="Nurse I", description=ABOUT + "Care for patients.", location="Austin, TX"),
+    ])  # fmt: skip
+    model = Counting()
+    assert poller.match_jobs(model) == 3 + 3  # three rows, then three jobs for the model
+    rows = _rows(pg, "web")  # the website may read them
+    assert len(rows) == 3 and len(model.read) == 2
+    boston, austin = rows["Analyst I", "Boston, MA"], rows["Analyst I", "Austin, TX"]
+    assert boston["vec"] == austin["vec"] and boston["kin"] == austin["kin"]
+    assert rows["Nurse I", "Austin, TX"]["kin"] != austin["kin"]
+    clock.advance(minutes=2)
+    assert poller.match_jobs(model) == 0 and len(model.read) == 2  # nothing left to do
+
+
+def test_a_new_city_takes_the_numbers_that_are_there(poller, pg, board, clock):
+    text = ABOUT + "\nDuties\n- Fix bugs\n"
+    source = _load(poller, pg, board, [gh(1, title="Analyst I", description=text, location="Boston, MA")])
+    model = Counting()
+    poller.match_jobs(model)
+    clock.advance(hours=7)
+    _load(poller, pg, board, [
+        gh(1, title="Analyst I", description=text, location="Boston, MA"),
+        gh(2, title="Analyst I", description=text, location="Austin, TX"),
+    ], source)  # fmt: skip
+    poller.match_jobs(model)
+    assert len(model.read) == 1 and _rows(pg)["Analyst I", "Austin, TX"]["vec"] is not None
+
+
+def test_a_changed_posting_is_written_and_read_again(poller, pg, board, clock):
+    _load(poller, pg, board, [gh(1, title="Analyst I", description=ABOUT + "Use Excel.", location="Boston, MA")])
+    model = Counting()
+    poller.match_jobs(model)
+    before = _rows(pg)["Analyst I", "Boston, MA"]
+    with pg.connect() as c:
+        c.execute("UPDATE job_text SET text = 'Now use Tableau and Python.', hash = 'new'")
+        c.commit()
+    clock.advance(minutes=2)
+    poller.pick_points()
+    poller.match_jobs(model)
+    after = _rows(pg)["Analyst I", "Boston, MA"]
+    assert after["terms"] != before["terms"] and after["changed_at"] > before["changed_at"]
+    assert len(model.read) == 2 and after["vec"] != before["vec"]
+
+
+def test_hidden_and_closed_jobs_get_no_row_and_no_model_means_no_numbers(poller, pg, board):
+    _load(poller, pg, board, [gh(1, title="Analyst I", location="Boston, MA"), gh(2, title="Nurse I", location="Austin, TX"),
+                              gh(3, title="Cook I", location="Austin, TX")])  # fmt: skip
+    with pg.connect() as c:
+        c.execute("UPDATE jobs SET public = false WHERE title = 'Nurse I'")
+        c.execute("UPDATE jobs SET closed_at = now() WHERE title = 'Cook I'")
+        c.commit()
+    assert poller.match_jobs(None) == 1
+    assert [(k[0], r["vec"]) for k, r in _rows(pg).items()] == [("Analyst I", None)]
+
+
+def test_a_backlog_is_worked_in_batches_newest_first(poller, pg, board):
+    _load(poller, pg, board, [gh(i, title=f"Analyst I, Team {i}", location="Boston, MA", description=ABOUT + f"Task {i}.") for i in range(1, 6)])  # fmt: skip
+    poller.settings = dataclasses.replace(poller.settings, match_batch=2, read_batch=1)
+    model = Counting()
+    assert [poller.match_jobs(model) for _ in range(6)] == [3, 3, 2, 1, 1, 0]
+    assert len(model.read) == 5
+
+
+def test_a_deleted_job_takes_its_row_along(poller, pg, board):
+    _load(poller, pg, board, [gh(1, title="Analyst I", location="Boston, MA")])
+    poller.match_jobs(None)
+    with pg.connect() as c:
+        c.execute("DELETE FROM jobs")
+        c.commit()
+    assert _rows(pg) == {}
+
+
+def test_the_website_cannot_change_rows(pg):
+    import psycopg
+    import pytest
+
+    with pg.connect("web") as c, pytest.raises(psycopg.errors.InsufficientPrivilege):
+        c.execute("DELETE FROM job_match")
+
+
+def test_a_row_is_due_only_once_its_points_are_picked(poller, pg, board):
+    board.jobs["acme"] = [gh(1, title="Analyst I", description=ABOUT, location="Boston, MA")]
+    read(poller, add_board(pg))
+    with poller.pool.connection() as conn:
+        assert matching.fill(conn, 10) == 0
+    poller.pick_points()
+    with poller.pool.connection() as conn:
+        assert matching.fill(conn, 10) == 1

@@ -1,0 +1,141 @@
+"""Scoring every job for one person."""
+
+import zlib
+
+import numpy as np
+import pytest
+
+from appa.match import board as b
+from appa.match.model import DIM, unit
+
+JOBS = {  # id: (company, title, text)
+    1: (
+        "Baseten",
+        "Software Engineer, Inference",
+        "Make LLM serving fast. CUDA kernels, vLLM, TensorRT, quantization.",
+    ),
+    2: ("Acme", "Software Engineer", "Build web pages in React and TypeScript with a friendly team."),
+    3: ("Mercy", "Registered Nurse, ICU", "Care for critical patients. RN licence, telemetry, medication."),
+    4: ("Ledger", "Staff Accountant", "Month-end close, journal entries, reconciliations in NetSuite."),
+    5: ("Ledger", "Staff Accountant", "Month-end close, journal entries, reconciliations in NetSuite."),
+    6: ("Shop", "Store Associate", "Greet customers, stock shelves, run the register."),
+}
+
+
+class FakeModel:
+    """Stands in for the language model: texts that share words get close numbers."""
+
+    def ask(self, text):
+        v = np.zeros(DIM, np.float32)
+        for w in b.words.words(text):
+            v[zlib.crc32(w.encode()) % DIM] += 1
+        return unit(v)
+
+    def jobs(self, texts):
+        return [np.round(self.ask(t) * 127).astype(np.int8).tobytes() for t in texts]
+
+
+def rows(jobs=JOBS, model=None):
+    """The jobs' rows, with the fake model's numbers if asked."""
+    out = []
+    for i, (company, title, text) in jobs.items():
+        row, reads = b.job_row(i, company, title, [], text)
+        out.append(b.Row(row.job_id, row.kin, row.terms, row.counts, model.jobs([reads])[0] if model else None))
+    return out
+
+
+def built(**kw):
+    """A board holding JOBS."""
+    out = b.Board()
+    out.put(rows(**kw))
+    return out
+
+
+def best(board, resume="", want="", allowed=tuple(JOBS), model=None):
+    """The matched jobs."""
+    return board.match(b.ask(resume, want, model), np.array(allowed))
+
+
+def test_a_resume_finds_its_niche_and_says_why():
+    first = best(built(), "Wrote CUDA kernels. Served models with vLLM and TensorRT.")[0]
+    assert first.job_id == 1
+    assert len(first.why) == b.WHY and set(first.why) <= {"CUDA", "kernels", "vLLM", "TensorRT", "Served"}
+
+
+def test_only_allowed_jobs_come_back():
+    assert [f.job_id for f in best(built(), "CUDA vLLM React", allowed=(2, 3))] == [2]
+    assert best(built(), "CUDA", allowed=()) == []
+
+
+def test_copies_of_a_posting_are_shown_once_with_the_newest_first():
+    got = best(built(), "journal entries reconciliations")
+    assert [(f.job_id, f.copies) for f in got] == [(5, 1)]
+    assert best(built(), "journal entries reconciliations", allowed=(4,))[0].copies == 0
+
+
+def test_what_someone_wants_counts_by_the_title():
+    resume = "Cashier: greeted customers, ran the register, stocked shelves."
+    assert best(built(), resume)[0].job_id == 6
+    assert {f.job_id for f in best(built(), resume, "registered nurse")[:2]} == {3, 6}
+    assert best(built(), "", "accountant")[0].job_id == 5
+    ranked = [f.job_id for f in best(built(), "React. Journal entries.", "staff accountant")]
+    assert ranked[0] == 5
+
+
+def test_the_model_finds_jobs_that_share_no_rare_word():
+    model = FakeModel()
+    with_model = best(built(model=model), "", "inference software", model=model)
+    assert with_model[0].job_id == 1
+
+
+def test_a_job_the_model_has_not_read_is_scored_by_its_words():
+    model = FakeModel()
+    board = built(model=model)
+    board.put([r for r in rows() if r.job_id == 1])  # back to having no numbers
+    got = best(board, "CUDA kernels vLLM TensorRT quantization", model=model)
+    assert got[0].job_id == 1 and got[0].score == 1.0
+
+
+def test_no_shared_word_means_no_match():
+    assert best(built(), "zymurgy") == []
+
+
+def test_put_replaces_and_drop_forgets():
+    board = built()
+    board.put(rows({1: ("Baseten", "Office Manager", "Order snacks.")}))
+    assert len(board) == 6 and best(board, "CUDA vLLM") == []
+    board.drop([1, 99])
+    assert board.ids() == {2, 3, 4, 5, 6}
+
+
+@pytest.mark.parametrize("step", [1, 7])
+def test_many_small_updates_give_the_same_answer_as_one_load(step):
+    rng = np.random.default_rng(0)
+    vocab = [f"skill{i}" for i in range(300)]
+    jobs = {i: (f"C{i}", f"Role {vocab[i % 300]}", " ".join(rng.choice(vocab, 30))) for i in range(1, 120)}
+    all_rows = rows(jobs)
+    once, often = b.Board(), b.Board()
+    once.put(all_rows)
+    for at in range(0, len(all_rows), step):
+        often.put(all_rows[at : at + step])
+    often.put(all_rows[:40])  # and again
+    assert len(often._blocks) < 10 and often.ids() == once.ids()
+    resume = "skill3 skill17 skill200 skill44"
+    want = [(f.job_id, f.score, f.why) for f in best(once, resume, allowed=tuple(jobs))]
+    assert want and [(f.job_id, f.score, f.why) for f in best(often, resume, allowed=tuple(jobs))] == want
+
+
+def test_wants_are_split():
+    assert b.wants("ML engineer, data analyst or CI/CD engineer; ,") == [
+        "ML engineer",
+        "data analyst",
+        "CI/CD engineer",
+    ]
+    assert len(b.wants(", ".join(f"job{i}" for i in range(20)))) == b.MOST_WANTS
+    assert b.wants("the, and") == []
+
+
+def test_a_job_with_no_words_does_no_harm():
+    board = b.Board()
+    board.put([b.Row(1, 1, b"", b"", None), *rows({2: JOBS[2]}), b.Row(3, 3, b"", b"", None)])
+    assert [f.job_id for f in best(board, "React", allowed=(1, 2, 3))] == [2]

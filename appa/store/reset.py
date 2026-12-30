@@ -12,8 +12,8 @@ from __future__ import annotations
 from appa.store import db
 
 WIPE = """
-    TRUNCATE passed_over, job_pages, job_evidence, job_points, job_text, job_sightings, jobs, title_words, poll_runs
-    RESTART IDENTITY
+    TRUNCATE passed_over, job_pages, job_evidence, job_points, job_match, job_text, job_sightings, jobs, title_words,
+      poll_runs RESTART IDENTITY
 """
 # A source set aside keeps its failure count: the poller re-probes a set-aside source weekly only while its
 # failures are at the limit (Poller.pick), so zeroing them would leave it switched off for good.

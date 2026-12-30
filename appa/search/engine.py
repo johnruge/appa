@@ -285,6 +285,26 @@ def find(conn, query: Query) -> Page:
     return Page(jobs=[_job(r) for r in rows], next_cursor=cursor, reading=reading, total_estimate=total)
 
 
+# ---- for résumé matching (appa/web/matching.py) ---------------------------------------------------------------------
+
+
+def matching_ids(conn, query: Query) -> tuple[bytes | None, Reading]:
+    """The ids of every public job matching the query, packed 8 bytes each (int8send): there are tens of thousands."""
+    with conn.transaction():
+        reading, fuzzy = _plan(conn, query)
+        where = _conditions(query, reading, fuzzy)
+        q = sql.SQL("SELECT string_agg(int8send(id), ''::bytea ORDER BY id) AS ids FROM jobs WHERE {}")
+        row = conn.execute(q.format(where.as_sql()), where.params).fetchone()
+    return row["ids"], reading
+
+
+def by_ids(conn, ids: list[int]) -> list[dict]:
+    """These jobs as the list shows them, leaving out any that is no longer public."""
+    cols = sql.SQL(", ").join(sql.Identifier(c) for c in COLUMNS)
+    q = sql.SQL("SELECT {cols}, false AS close_match FROM jobs WHERE id = ANY(%s) AND public").format(cols=cols)
+    return [_job(r) for r in conn.execute(q, (ids,)).fetchall()]
+
+
 # ---- facets -----------------------------------------------------------------------------------------
 
 

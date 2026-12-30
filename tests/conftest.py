@@ -33,6 +33,7 @@ TABLES = (
     "passed_over",
     "job_pages",
     "job_evidence",
+    "job_match",
     "job_text",
     "job_sightings",
     "poll_runs",
