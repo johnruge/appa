@@ -10,7 +10,7 @@ Other agents that take a remote MCP server need only the address.
 
 | Tool | What it does |
 | --- | --- |
-| `search_jobs` | Open jobs under the same filters as the page, at most 20 at a time |
+| `search_jobs` | Open jobs under the same filters as the page, at most 20 at a time. It says how the words were understood, and marks jobs whose title is only similar |
 | `get_job` | One job: what it asks for, what the work is, and the quotes behind each fact |
 | `match_resume` | Open jobs that fit a résumé's text, best first |
 
