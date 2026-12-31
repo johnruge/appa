@@ -111,8 +111,11 @@ def _tool(name: str, title: str, about: str, properties: dict, required: tuple[s
 TOOLS = (
     _tool(
         "search_jobs", "Search jobs",
-        "Search open U.S. jobs for people starting out, newest first. All filters are optional.",
-        {"query": {"type": "string", "maxLength": 200, "description": 'Words in the title: "software engineer".'},
+        "Search open U.S. jobs for people starting out, newest first. All filters are optional. query is matched with job "
+        "titles only: give a city or state in place, and pay, workplace and visa needs in their own filters. "
+        "searched_for says how the words were understood. When few titles fit, similar ones are added and marked "
+        "close_match: true; they may be a different kind of job, so say so or leave them out.",
+        {"query": {"type": "string", "maxLength": 200, "description": 'Words in the job title, such as "software engineer". No places: use place for those.'},
          **_FILTERS},
     ),
     _tool(
@@ -217,16 +220,21 @@ def _filters(args: dict[str, str]):
     return api._query({"window": "90d", "limit": str(MAX_PAGE_SIZE), **params, "q": args.get("query", "")})
 
 
-def _listed(jobs: list[dict], total: int, page: int) -> dict:
+def _listed(jobs: list[dict], total: int, page: int, **more) -> dict:
     """A page of jobs as an answer."""
-    return {"note": NOTE, "total_estimate": total, "page": page, "jobs": [_shown(j) for j in jobs]}
+    return {"note": NOTE, **more, "total_estimate": total, "page": page, "jobs": [_shown(j) for j in jobs]}
 
 
 def _search_jobs(args: dict[str, str]) -> dict:
-    """The jobs that fit the filters, newest first."""
+    """The jobs that fit the filters, newest first, with how the words were understood. A search that finds few titles
+    also lists close ones (the page marks them too), and an agent has to know which they are."""
     asked = _filters(args)
     found = api.search(asked)
-    return _listed(found.jobs, found.total_estimate, asked.page)
+    more = {"searched_for": found.reading.summary or "any title", "close_matches_added": found.reading.fuzzy}
+    out = _listed(found.jobs, found.total_estimate, asked.page, **more)
+    for shown, job in zip(out["jobs"], found.jobs, strict=True):
+        shown["close_match"] = job["close_match"]
+    return out
 
 
 def _get_job(args: dict[str, str]) -> dict:

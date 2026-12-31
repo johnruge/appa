@@ -248,3 +248,15 @@ def test_a_tool_name_header_may_be_encoded(site):
     ask = {"name": "search_jobs", "arguments": {"limit": 1}}
     assert _new(site, "tools/call", ask, headers={"Mcp-Name": "=?base64?c2VhcmNoX2pvYnM=?="}).status_code == 200
     assert _new(site, "tools/call", ask, headers={"Mcp-Name": "=?base64?!!?="}).status_code == 400
+
+
+def test_search_says_how_it_was_understood_and_which_jobs_are_only_close(site):
+    got = _use(site, "search_jobs", query="new grad data analyst")["structuredContent"]
+    assert got["searched_for"].startswith("title = data analyst") and "level = new grad" in got["searched_for"]
+    assert got["jobs"][0]["title"] == "New Grad Data Analyst" and got["jobs"][0]["close_match"] is False
+    typo = _use(site, "search_jobs", query="senior sofware enginer")["structuredContent"]
+    assert typo["close_matches_added"] and typo["jobs"] and all(j["close_match"] for j in typo["jobs"])
+    everything = _use(site, "search_jobs")["structuredContent"]
+    assert everything["searched_for"] == "any title" and everything["close_matches_added"] is False
+    tool = _old(site, "tools/list").json()["result"]["tools"][0]
+    assert "titles only" in tool["description"] and "close_match" in tool["description"]
