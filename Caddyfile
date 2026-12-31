@@ -38,7 +38,7 @@
 {$SITE_ADDRESS::80} {
 	encode zstd gzip
 
-	# Only /api/match takes a body: a résumé's text, at most 12,000 characters. Files are never uploaded.
+	# Only /api/match and /mcp take a body: a résumé's text, at most 12,000 characters. Files are never uploaded.
 	request_body {
 		max_size 16KB
 	}
@@ -57,14 +57,14 @@
 	}
 
 	# Only these go to the API. Everything else is the page.
-	@api path /api/* /health
+	@api path /api/* /health /mcp
 	handle @api {
-		# Everything is GET, but for the one question that carries a résumé.
+		# Everything is GET, but for the question that carries a résumé, and what people's AI agents ask.
 		@wrong {
 			not method GET
 			not {
 				method POST
-				path /api/match
+				path /api/match /mcp
 			}
 		}
 		respond @wrong 405

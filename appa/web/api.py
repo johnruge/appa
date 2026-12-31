@@ -118,12 +118,15 @@ def _plain(value):
     return value.isoformat() if isinstance(value, (date, datetime)) else value
 
 
+def search(query: Query):
+    """One page of public jobs (a search Page), newest dropped first."""
+    with db.connect() as conn:
+        return find(conn, query)
+
+
 def jobs(request: Request):
     """One page of public jobs, newest dropped first."""
-    query = _query(_params(request, FILTERS + PAGING))
-    with db.connect() as conn:
-        page = find(conn, query)
-    return replies.cached(request, asdict(page), 30)
+    return replies.cached(request, asdict(search(_query(_params(request, FILTERS + PAGING)))), 30)
 
 
 def counts(request: Request):
@@ -162,12 +165,19 @@ def job(request: Request, id: str):
     _params(request, ())
     if not _ID.fullmatch(id) or int(id) > _MAX_ID:
         raise BadQuery("a job id is a whole number")
-    ident = int(id)
+    out = read_job(int(id))
+    if out is None:
+        return replies.error(404, "not_found", "There is no such job.")
+    return replies.cached(request, out, 60)
+
+
+def read_job(ident: int) -> dict | None:
+    """One public job as job() sends it, or None."""
     cols = sql.SQL(", ").join(sql.Identifier(c) for c in COLUMNS)
     with db.connect() as conn:
         row = conn.execute(sql.SQL(_JOB).format(cols=cols), (ident,)).fetchone()
         if row is None:
-            return replies.error(404, "not_found", "There is no such job.")
+            return None
         evidence = conn.execute(_EVIDENCE, (ident,)).fetchall()
         points = conn.execute(_POINTS, (ident,)).fetchone()
         sources = _sources(conn, ident)
@@ -182,7 +192,7 @@ def job(request: Request, id: str):
     out["more_points"] = points["more"] if points else 0  # how many others the posting has
     out["evidence"] = [{**e, "snippet": (e["snippet"] or "")[:MAX_SNIPPET]} for e in evidence]
     out["sources"] = sources
-    return replies.cached(request, out, 60)
+    return out
 
 
 # ---- places -----------------------------------------------------------------------------------------

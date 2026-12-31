@@ -171,12 +171,26 @@ def _hash(*parts: str) -> bytes:
     return hashlib.sha256("\0".join(parts).encode()).digest()
 
 
+class NotNow(Exception):
+    """Matching can't answer yet. `message` is for the person, `retry` the seconds after which to ask again."""
+
+    def __init__(self, code: str, message: str, retry: int):
+        """What to say, and when to come back."""
+        super().__init__(message)
+        self.code, self.message, self.retry = code, message, retry
+
+
 def read_body(raw: bytes) -> tuple[str, str]:
     """(résumé, want) from the request's body; BadQuery says what to fix."""
     try:
         sent = json.loads(raw)
     except (ValueError, RecursionError):
         raise BadQuery("the request must be JSON with resume and want") from None
+    return check(sent)
+
+
+def check(sent: object) -> tuple[str, str]:
+    """(résumé, want) from what was sent; BadQuery says what to fix."""
     if not isinstance(sent, dict) or not set(sent) <= {"resume", "want"}:
         raise BadQuery("the request must be JSON with resume and want")
     resume, want = sent.get("resume") or "", sent.get("want") or ""
@@ -192,31 +206,45 @@ def read_body(raw: bytes) -> tuple[str, str]:
     return resume, want
 
 
+async def read_raw(request: Request) -> bytes | None:
+    """The request's body, or None when it is longer than MAX_BODY."""
+    raw = bytearray()
+    async for part in request.stream():
+        raw += part
+        if len(raw) > MAX_BODY:
+            return None
+    return bytes(raw)
+
+
 async def answer(request: Request, read_query: Callable[[], Query]):
     """The reply to one request (read_query checks its filters): one page of the jobs that fit, best first, as
     {jobs, reading, total_estimate}. Each job also has `copies` (the same posting in other places)."""
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         return replies.error(415, "not_json", "Send JSON.")
-    raw = bytearray()
-    async for part in request.stream():
-        raw += part
-        if len(raw) > MAX_BODY:
-            return replies.error(413, "too_long", "That résumé is too long. Send at most 12,000 characters.")
-    return await run_in_threadpool(_answer, read_query, bytes(raw))
+    raw = await read_raw(request)
+    if raw is None:
+        return replies.error(413, "too_long", "That résumé is too long. Send at most 12,000 characters.")
+    return await run_in_threadpool(_answer, read_query, raw)
 
 
 def _answer(read_query: Callable[[], Query], raw: bytes):
-    """Check the request, wait for its turn and work out the list."""
+    """Check the request and work out the list."""
     query = read_query()
     resume, want = read_body(raw)
-    if not keeper.ready:
-        return replies.error(
-            503, "starting", "Résumé matching is starting up. Try again in a minute.", {"Retry-After": "20"}
-        )
-    if not _waiting.acquire(blocking=False):
-        return replies.error(503, "busy", "The site is busy. Try again in a moment.", {"Retry-After": "5"})
     try:
-        return replies.plain(_page(query, resume, want))
+        return replies.plain(fitting(query, resume, want))
+    except NotNow as e:
+        return replies.error(503, e.code, e.message, {"Retry-After": str(e.retry)})
+
+
+def fitting(query: Query, resume: str, want: str) -> dict:
+    """The page of jobs that fit, once it is this request's turn; NotNow when it can't be soon."""
+    if not keeper.ready:
+        raise NotNow("starting", "Résumé matching is starting up. Try again in a minute.", 20)
+    if not _waiting.acquire(blocking=False):
+        raise NotNow("busy", "The site is busy. Try again in a moment.", 5)
+    try:
+        return _page(query, resume, want)
     finally:
         _waiting.release()
 
