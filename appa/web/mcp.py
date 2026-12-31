@@ -15,10 +15,12 @@ be changed, saved or applied to through it.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
 import unicodedata
+from urllib.parse import quote
 
 import psycopg
 from psycopg_pool import PoolTimeout
@@ -171,6 +173,11 @@ def _checked(tool: dict, sent: object) -> dict[str, str]:
 # ---- the tools' answers --------------------------------------------------------------------------------
 
 _SPACES = re.compile(r"\s+")
+# Characters that show as nothing but aren't controls: fillers, joiners and the marks that pick a letter's variant.
+_UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]"
+)
+MAX_LINK = 1_000
 
 
 def clean(text: object, most: int = 300) -> str:
@@ -179,8 +186,14 @@ def clean(text: object, most: int = 300) -> str:
     shown = "".join(
         " " if c.isspace() else c for c in str(text or "") if c.isspace() or unicodedata.category(c)[0] != "C"
     )
-    shown = _SPACES.sub(" ", shown).strip()
+    shown = _SPACES.sub(" ", _UNSEEN.sub("", shown)).strip()
     return shown if len(shown) <= most else shown[: most - 1].rstrip() + "…"
+
+
+def link(url: str) -> str | None:
+    """A posting's address with everything but plain address characters escaped; None when it is too long to be one."""
+    plain = quote(url, safe="%/:=&?~#+!$,;'@()*[]-._", errors="replace")
+    return plain if len(plain) <= MAX_LINK and plain.startswith(("https://", "http://")) else None
 
 
 _FACTS = (
@@ -194,7 +207,7 @@ def _shown(job: dict) -> dict:
     facts = {k: api._plain(job[k]) for k in _FACTS if job.get(k) not in (None, [], ())}
     return {
         "id": job["id"], "title": clean(job["title"]), "company": clean(job["company"]),
-        "location": clean(job["location"]), **facts, "url": job["url"], "appa_page": f"{SITE}/job/{job['id']}",
+        "location": clean(job["location"]), **facts, "url": link(job["url"]), "appa_page": f"{SITE}/job/{job['id']}",
     }  # fmt: skip
 
 
@@ -311,13 +324,35 @@ def _ident(sent: dict) -> str | int:
     ident = sent["id"]
     if isinstance(ident, bool) or not isinstance(ident, (str, int)) or len(str(ident)) > MAX_ID_CHARS:
         raise _Refused(INVALID, "id must be a short text or a whole number.")
+    if not _sendable(ident):
+        raise _Refused(INVALID, "id has characters that can't be sent back.")
     return ident
+
+
+def _sendable(value: object) -> bool:
+    """Whether a value can be sent back: half of a character pair can't."""
+    try:
+        str(value).encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _named(header: str | None) -> str | None:
+    """The tool in an Mcp-Name header, which may be written as =?base64?...?=."""
+    if header and header.startswith("=?base64?") and header.endswith("?="):
+        try:
+            return base64.b64decode(header[9:-2], validate=True).decode()
+        except ValueError:
+            return None
+    return header
 
 
 def _no_such_version(asked: object) -> _Refused:
     """The refusal of a version this server doesn't speak."""
+    shown = str(asked)[:40] if _sendable(asked) else "?"
     return _Refused(
-        NO_VERSION, "Unsupported protocol version", data={"supported": [MODERN, *LEGACY], "requested": str(asked)[:40]}
+        NO_VERSION, "Unsupported protocol version", data={"supported": [MODERN, *LEGACY], "requested": shown}
     )
 
 
@@ -339,7 +374,7 @@ def _is_modern(request: Request, sent: dict) -> bool:
         raise _no_such_version(stated)
     if request.headers.get("mcp-method") != sent["method"]:
         raise _Refused(HEADERS_DIFFER, "The Mcp-Method header must be the method in the body.")
-    if sent["method"] == "tools/call" and request.headers.get("mcp-name") != sent["params"].get("name"):
+    if sent["method"] == "tools/call" and _named(request.headers.get("mcp-name")) != sent["params"].get("name"):
         raise _Refused(HEADERS_DIFFER, "The Mcp-Name header must be the tool's name in the body.")
     if not isinstance(meta.get(META + "clientCapabilities"), dict):
         raise _Refused(BAD_PARAMS, "_meta must have the client's capabilities.")
