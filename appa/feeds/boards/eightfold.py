@@ -215,12 +215,13 @@ def _search(company: str, domain: str, query: str, start: int, us: bool, pcsx: b
     return data if isinstance(data, dict) else {}
 
 
-def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
-    """Open postings on one Eightfold career site: one search per opts.queries, capped by opts.max_results."""
+def fetch(slug: str, opts: FeedOptions | None = None, out: list[Listing] | None = None) -> list[Listing]:
+    """Open postings on one Eightfold career site: one search per opts.queries, capped by opts.max_results. They go
+    into `out` as they come, so the caller has the first pages when a later one is refused."""
     opts = opts or FeedOptions()
     company, domain = parse_slug(slug)
     pcsx, name = False, _company_name(domain)
-    out: list[Listing] = []
+    out = [] if out is None else out
     seen: set[str] = set()
     for query in opts.queries or ("",):
         start, last = 0, None

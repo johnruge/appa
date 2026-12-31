@@ -78,7 +78,7 @@ def test_a_429_pauses_the_host_for_at_least_ten_minutes(poller, pg, web, board):
     assert r["error"] == "paused" and len(web.calls) == n
     with pg.connect() as c:
         src = c.execute("SELECT failures, last_error FROM sources WHERE id = %s", (sid,)).fetchone()
-    assert src == {"failures": 1, "last_error": "paused"}
+    assert src == {"failures": 0, "last_error": "paused"}
 
 
 def test_a_403_pauses_too_and_a_long_retry_after_is_honored(poller, pg, web):
@@ -463,3 +463,148 @@ def test_a_host_name_that_does_not_exist_has_an_error_of_its_own(poller, pg, boa
     assert src["failures"] == 1 and src["next_poll_at"] == clock.now + timedelta(hours=6)
     with pytest.raises(http.BlockedURL):  # and still never fetched
         http.check_url("https://gone.example/")
+
+
+def test_a_strict_eightfold_site_keeps_its_first_pages_and_leaves_the_others_alone(poller, pg, clock, monkeypatch):
+    from appa.feeds.boards import eightfold
+
+    monkeypatch.setattr(eightfold.time, "sleep", lambda s: None)
+    pages = {"strict.eightfold.ai": 3, "easy.eightfold.ai": 9}  # how many pages each site gives
+    day = int((clock.now - timedelta(days=60)).timestamp())
+
+    def site(request):
+        """Four full pages and one short one, each posting 60 days old."""
+        start, host = int(request.url.params["start"]), request.url.host
+        if start // 10 >= pages[host]:
+            return httpx.Response(429)
+        rows = [
+            {"id": 1000 + n, "name": f"Analyst {n}", "location": "Austin,Texas,United States of America", "t_create": day}
+            for n in range(start, min(start + 10, 45))
+        ]  # fmt: skip
+        return httpx.Response(200, json={"positions": rows, "count": 45})
+
+    poller.transport.inner = httpx.MockTransport(site)
+    strict = add_board(pg, slug="strict:strict.com", ats="eightfold")
+    easy = add_board(pg, slug="easy:easy.com", ats="eightfold")
+    got = read(poller, strict)
+    assert got["ok"] and got["seen"] == 30 and got["closed"] == 0
+    assert _row(pg, "strict.eightfold.ai")["paused_for"] > 500
+    assert read(poller, easy)["seen"] == 45  # the pause is only the strict site's own
+    with pg.connect() as c:
+        src = c.execute("SELECT last_ok_at, last_error FROM sources WHERE id = %s", (strict,)).fetchone()
+        assert src["last_ok_at"] is None and src["last_error"] == "paused"
+    pages["strict.eightfold.ai"] = 4
+    _end_pause(pg, "strict.eightfold.ai")
+    clock.advance(hours=7)
+    assert read(poller, strict)["new"] == 10
+    with pg.connect() as c:  # old postings found by a later read don't pass for new ones
+        late = c.execute("SELECT max(dropped_at) AS d FROM jobs WHERE url LIKE '%strict%'").fetchone()["d"]
+    assert late < clock.now - timedelta(days=50)
+
+
+def test_two_403s_from_one_eightfold_site_pause_them_all(poller, pg, web):
+    web.routes["https://one.eightfold.ai"] = 403
+    web.routes["https://two.eightfold.ai"] = 200
+    limits.start_read()
+    for _ in range(2):
+        with pytest.raises(httpx.HTTPStatusError):
+            http.get_json("https://one.eightfold.ai/api/x")
+    with pytest.raises(limits.HostPaused):
+        http.get_json("https://two.eightfold.ai/api/x")
+
+
+def _limit(pg, host):
+    """What was learned about the host."""
+    with pg.connect() as c:
+        return c.execute(
+            "SELECT asked, allowance, refusals FROM fetch_limits WHERE host = %s", (host,)
+        ).fetchone()  # fmt: skip
+
+
+def _age(pg, host, hours):
+    """Let hours pass for this host: everything noted about it moves that far into the past."""
+    with pg.connect() as c:
+        c.execute(
+            """
+            UPDATE fetch_limits SET next_at = next_at - make_interval(hours => %(h)s),
+              paused_until = paused_until - make_interval(hours => %(h)s), hour_from = hour_from - make_interval(hours => %(h)s),
+              refused_until = refused_until - make_interval(hours => %(h)s) WHERE host = %(host)s
+            """,
+            {"h": hours, "host": host},
+        )
+
+
+def _ask(poller, host, times):
+    """This many turns, without waiting for them."""
+    poller.limiter.sleep = lambda s: None
+    for _ in range(times):
+        poller.limiter.wait_turn(host)
+
+
+def test_each_refusal_in_a_row_doubles_the_pause_up_to_a_day(poller, pg):
+    lengths = []
+    for _ in range(9):
+        _ask(poller, "no.example", 1)
+        poller.limiter.pause("no.example")
+        lengths.append(round(float(_row(pg, "no.example")["paused_for"]) / 60))
+        _age(pg, "no.example", lengths[-1] // 60 + 1)
+    assert lengths == [10, 20, 40, 80, 160, 320, 640, 1280, 1440]
+    _age(pg, "no.example", 25)  # a day without a refusal
+    _ask(poller, "no.example", 1)
+    poller.limiter.pause("no.example")
+    assert round(float(_row(pg, "no.example")["paused_for"]) / 60) == 10
+
+
+def test_requests_refused_together_count_once_and_a_longer_wait_is_still_honored(poller, pg):
+    poller.limiter.pause("busy.example")
+    poller.limiter.pause("busy.example")
+    assert _limit(pg, "busy.example")["refusals"] == 1
+    assert float(_row(pg, "busy.example")["paused_for"]) <= 600
+    poller.limiter.pause("busy.example", 3600)
+    assert float(_row(pg, "busy.example")["paused_for"]) > 3500
+
+
+def test_a_site_that_refuses_twice_gets_an_allowance_that_grows_while_it_accepts_it(poller, pg):
+    host = "strict.example"
+    _ask(poller, host, 50)
+    assert _limit(pg, host)["allowance"] is None
+    poller.limiter.pause(host)
+    assert _limit(pg, host)["allowance"] is None  # once can be chance
+    _age(pg, host, 1)
+    _ask(poller, host, 21)
+    poller.limiter.pause(host)
+    assert _limit(pg, host)["allowance"] == 40  # it had taken 50 in the hour before: four fifths of that
+    _age(pg, host, 2)
+    _ask(poller, host, 40)
+    with pytest.raises(limits.HostPaused) as e:  # the site isn't asked again: this wait is ours
+        poller.limiter.wait_turn(host)
+    assert 3400 < e.value.left <= 3600 and _limit(pg, host)["refusals"] == 2
+    _age(pg, host, 1)
+    _ask(poller, host, 50)
+    assert _limit(pg, host)["allowance"] == 50
+    with pytest.raises(limits.HostPaused):
+        poller.limiter.wait_turn(host)
+    _age(pg, host, 24 * 8)
+    _ask(poller, host, 80)
+    assert _limit(pg, host) == {"asked": 80, "allowance": None, "refusals": 0}
+
+
+def test_an_allowance_never_falls_below_the_least(poller, pg):
+    for _ in range(3):
+        _ask(poller, "tiny.example", 1)
+        poller.limiter.pause("tiny.example")
+        _age(pg, "tiny.example", 3)
+    assert _limit(pg, "tiny.example")["allowance"] == Settings().allowance_least
+
+
+def test_a_board_whose_site_says_too_many_requests_waits_for_the_pause_and_never_counts_as_failing(
+    poller, pg, web, board
+):
+    web.routes["https://api.fake.example/"] = 429
+    sid = add_board(pg)
+    board.jobs["acme"] = lambda: http.get_json("https://api.fake.example/boards/acme")
+    assert read(poller, sid)["error"] == "http_429"
+    with pg.connect() as c:
+        src = c.execute("SELECT failures, enabled, next_poll_at FROM sources WHERE id = %s", (sid,)).fetchone()
+    wait = src["next_poll_at"] - poller.clock()
+    assert src["failures"] == 0 and src["enabled"] and timedelta(minutes=9) < wait < timedelta(minutes=16)

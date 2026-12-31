@@ -55,7 +55,8 @@ def status(url: str) -> int | None:
     except httpx.HTTPStatusError as e:
         return e.response.status_code
     except limits.HostPaused as e:
-        if e.host == limits.pace_key(urlparse(url).hostname or ""):
+        host = urlparse(url).hostname or ""
+        if e.host in (host, limits.pace_key(host)):
             raise
         return None  # it was asked, and showed a browser check or sent us on to a host that is paused
     except Exception as e:  # blocked, timed out, unreachable: unknown, not gone
