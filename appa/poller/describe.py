@@ -43,7 +43,7 @@ _NEED = (
 _DUE = f"""
     WITH unread AS (
       SELECT id, waiting AND describe_tries < %(tries)s AS waiting, first_seen_at, {_NEED} AS need,
-             {limits.pace_key_sql("url")} AS host
+             {limits.pace_key_sql("url")} AS host, {limits.site_sql("url")} AS site
       FROM jobs
       WHERE (NOT has_text OR country_check <> 'ok') AND closed_at IS NULL AND (describe_tries < %(tries)s OR waiting)
         AND (describe_after IS NULL OR describe_after <= %(now)s)),
@@ -52,7 +52,7 @@ _DUE = f"""
     ranked AS (
       SELECT u.*, row_number() OVER (PARTITION BY host
                ORDER BY id IN (SELECT job_id FROM refused), waiting DESC, need, first_seen_at DESC, id) AS turn
-      FROM unread u WHERE NOT {limits.closed_sql("u.host")}),
+      FROM unread u WHERE NOT {limits.closed_sql("u.host", "u.site")}),
     picked AS (
       SELECT j.id, r.need, r.turn, r.waiting FROM jobs j JOIN ranked r ON r.id = j.id
       WHERE r.turn <= %(per_host)s
@@ -104,6 +104,7 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
         describers = []
     text, page, ok, wait = "", None, False, timedelta(0)
     for describe in describers[:2]:
+        limits.start_read(single=True)
         try:
             got = describe(listing)
             page = got if isinstance(got, Detail) else None
@@ -111,7 +112,8 @@ def describe_one(pool: ConnectionPool, job: dict, settings: Settings, now: datet
         except Exception as e:  # feeds raise httpx and parse errors; any of them means "not this time"
             log.info("describe failed for job %s: %s", job["id"], type(e).__name__)
             if _told_to_wait(e):  # a page that shows a browser check lets the others go first
-                wait = max(wait, settings.board_every if isinstance(e, limits.Challenged) else settings.min_pause)
+                left = timedelta(seconds=getattr(e, "left", 0))
+                wait = max(wait, left, settings.board_every if isinstance(e, limits.Challenged) else settings.min_pause)
             continue
         if text or (page and page.hints.get("country")):
             ok = True

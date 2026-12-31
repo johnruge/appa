@@ -2,8 +2,10 @@
 
 The turns live in the fetch_limits table, so every poller process shares them: booking a turn moves the
 host's next free slot forward by its gap (config.Settings.gap_for) using the database clock. A 429 pauses
-the host for at least 10 minutes (longer if Retry-After says so), and the pause survives restarts. A 403
-pauses it too when it comes with Retry-After or is the host's second 403 in the same read; a single bare
+the host for 10 minutes, twice as long for each further one without a good hour in between, up to a day (longer if
+Retry-After says so), and the pause survives restarts. A host that refuses twice like that gets an hourly allowance,
+which each refusal halves and each good hour raises again.
+A 403 pauses it too when it comes with Retry-After or is the host's second 403 in the same read; a single bare
 403 can just mean "wrong endpoint" (feeds then try another one on that host).
 
 Some sites answer with a browser check instead ("enable JavaScript"). That isn't a rate limit, and appa doesn't
@@ -46,6 +48,55 @@ class Challenged(HostPaused):
     """The host answered with a browser check, which has just paused it."""
 
 
+# One request is booked, unless the host is paused or has had its allowance (single job pages may use half of it, so
+# that boards always get their turn). An hour that began after the last pause and had no refusal is a good one: it
+# clears the refusals in a row, and raises the allowance by a quarter if half of it or more was used. After a week
+# without a refusal both are forgotten: what a site allows changes.
+_BOOK = """
+    INSERT INTO fetch_limits AS f (host, next_at, asked) VALUES (%(host)s, now() + %(gap)s, 1)
+    ON CONFLICT (host) DO UPDATE SET next_at = greatest(f.next_at, now()) + %(gap)s,
+      paused_until = CASE WHEN f.challenges > 0 THEN now() + %(try)s ELSE f.paused_until END,
+      asked = CASE WHEN f.hour_from <= now() - interval '1 hour' THEN 1 ELSE f.asked + 1 END,
+      most = CASE WHEN f.hour_from <= now() - interval '1 hour' THEN greatest(f.most, f.asked) ELSE f.most END,
+      hour_from = CASE WHEN f.hour_from <= now() - interval '1 hour' THEN now() ELSE f.hour_from END,
+      refusals = CASE WHEN f.refused_until < now() - interval '7 days'
+                        OR f.hour_from <= now() - interval '1 hour' AND f.refused_until <= f.hour_from THEN 0
+                      ELSE f.refusals END,
+      allowance = CASE WHEN f.refused_until < now() - interval '7 days' THEN NULL
+                       WHEN f.hour_from <= now() - interval '1 hour' AND f.refused_until <= f.hour_from
+                         AND f.asked >= f.allowance / 2.0 THEN ceil(f.allowance * 1.25)
+                       ELSE f.allowance END
+      WHERE f.paused_until <= now() AND (f.allowance IS NULL OR f.asked < ceil(f.allowance * %(part)s)
+        OR f.hour_from <= now() - interval '1 hour' OR f.refused_until < now() - interval '7 days')
+    RETURNING extract(epoch FROM (next_at - %(gap)s - now()))::float8, challenges
+"""
+# A host that has had its whole allowance rests until its hour is over, so that nothing is picked for it meanwhile.
+_REST = """
+    UPDATE fetch_limits SET paused_until = hour_from + interval '1 hour'
+    WHERE host = %(host)s AND paused_until <= now() AND asked >= allowance AND hour_from > now() - interval '1 hour'
+    RETURNING asked
+"""
+# Refusals that come while the pause after another still lasts were out together with it, and count as one with it.
+# The first allowance is a share of the most the host accepted in an hour; each refusal after that halves it.
+_REFUSED = """
+    INSERT INTO fetch_limits AS f (host, paused_until, refusals, refused_until)
+    VALUES (%(host)s, now() + greatest(%(min)s, %(asked)s), 1, now() + greatest(%(min)s, %(asked)s))
+    ON CONFLICT (host) DO UPDATE SET
+      (paused_until, refused_until, refusals, most, allowance) = (
+        SELECT greatest(f.paused_until, f.refused_until, now() + n.length), greatest(f.refused_until, now() + n.length),
+               f.refusals + n.counts, greatest(f.most, f.asked - 1),
+               CASE WHEN n.counts = 0 THEN f.allowance
+                    WHEN f.allowance IS NOT NULL THEN greatest(%(least)s, f.allowance / 2)
+                    WHEN f.refusals > 0
+                      THEN greatest(%(least)s, floor(greatest(f.most, f.asked - 1) * %(share)s))::int END
+        FROM (SELECT c.counts, CASE WHEN c.counts = 1
+                THEN greatest(least(%(min)s * power(2, least(f.refusals, 20)), %(most)s), %(asked)s)
+                ELSE %(asked)s END AS length
+              FROM (SELECT CASE WHEN f.refused_until > now() THEN 0 ELSE 1 END AS counts) c) n)
+    RETURNING extract(epoch FROM paused_until - now())::float8, refusals, coalesce(allowance::text, 'not set')
+"""
+
+
 class Limiter:
     """Books turns per host in fetch_limits."""
 
@@ -60,46 +111,46 @@ class Limiter:
         with self.pool.connection() as conn:
             return conn.cursor(row_factory=tuple_row).execute(query, params).fetchone()
 
-    def wait_turn(self, host: str) -> int:
-        """Block until this host's next free slot; raise HostPaused if the host is paused. Returns how many browser
-        checks in a row the host has shown. One that has shown any is paused for everyone else while this request
-        is out (at most `challenge_try`), so that a host which still shows it is asked once, not by every worker."""
-        row = self._one(
-            """
-            INSERT INTO fetch_limits AS f (host, next_at) VALUES (%(host)s, now() + %(gap)s)
-            ON CONFLICT (host) DO UPDATE SET next_at = greatest(f.next_at, now()) + %(gap)s,
-              paused_until = CASE WHEN f.challenges > 0 THEN now() + %(try)s ELSE f.paused_until END
-              WHERE f.paused_until <= now()
-            RETURNING extract(epoch FROM (next_at - %(gap)s - now()))::float8, challenges
-            """,
-            {
-                "host": host,
-                "gap": timedelta(seconds=self.settings.gap_for(host)),
-                "try": self.settings.challenge_try,
-            },
-        )
+    def wait_turn(self, host: str, gap: float | None = None) -> int:
+        """Block until this host's next free slot; raise HostPaused if the host is paused or has had its allowance for
+        this hour. Returns how many browser checks in a row the host has shown. One that has shown any is paused for
+        everyone else while this request is out (at most `challenge_try`), so that a host which still shows it is asked
+        once, not by every worker. `gap` is the seconds between requests, when they are not the host's usual ones."""
+        params = {
+            "host": host,
+            "gap": timedelta(seconds=self.settings.gap_for(host) if gap is None else gap),
+            "try": self.settings.challenge_try,
+            "part": 0.5 if READ.single else 1,
+        }
+        row = self._one(_BOOK, params)
         if row is None:
+            if self._one(_REST, params):
+                log.info("%s has had its allowance for this hour", host)
             raise HostPaused(f"{host} is paused", self.left(host), host)
         wait, challenges = row
         if wait > 0:
-            self.sleep(wait)
-            if not challenges and (left := self.left(host)):
+            self.sleep(wait)  # (a turn that was booked before the allowance ran out is still good)
+            if not challenges and (left := self.left(host, refused=True)):
                 raise HostPaused(f"{host} was paused while this request waited", left, host)
         return challenges
 
     def pause(self, host: str, seconds: float | None = None) -> None:
-        """Leave this host alone for at least min_pause (or `seconds`, up to max_pause)."""
+        """Leave a host that refused a request alone: min_pause, doubled for each refusal without a good hour in between
+        up to refuse_most, or the `seconds` it asked for if that is more (up to max_pause). From the second such refusal
+        on it also has an hourly allowance. Requests that were out together count as one refusal."""
         s = self.settings
-        length = max(s.min_pause.total_seconds(), min(seconds or 0, s.max_pause.total_seconds()))
-        with self.pool.connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO fetch_limits AS f (host, paused_until) VALUES (%(host)s, now() + %(len)s)
-                ON CONFLICT (host) DO UPDATE SET paused_until = greatest(f.paused_until, now() + %(len)s)
-                """,
-                {"host": host, "len": timedelta(seconds=length)},
-            )
-        log.warning("pausing %s for %.0f s", host, length)
+        got = self._one(
+            _REFUSED,
+            {
+                "host": host,
+                "min": s.min_pause,
+                "most": s.refuse_most,
+                "asked": timedelta(seconds=min(seconds or 0, s.max_pause.total_seconds())),
+                "share": s.allowance_share,
+                "least": s.allowance_least,
+            },
+        )
+        log.warning("pausing %s for %.0f s (refusal %d in a row, allowance %s an hour)", host, *got)
 
     def challenged(self, host: str, before: int, seconds: float | None = None) -> float:
         """Pause a host that showed a browser check, longer each time in a row, or for the `seconds` it asked for if
@@ -126,19 +177,20 @@ class Limiter:
         with self.pool.connection() as conn:
             conn.execute(
                 """
-                UPDATE fetch_limits SET paused_until = '-infinity',
+                UPDATE fetch_limits SET paused_until = coalesce(refused_until, '-infinity'),
                   challenges = CASE WHEN %(good)s THEN 0 ELSE challenges END
                 WHERE host = %(host)s AND challenges = %(before)s
                 """,
                 {"host": host, "before": before, "good": good},
             )
 
-    def left(self, host: str) -> float:
-        """How many seconds the host's pause still lasts; 0 when it isn't paused."""
+    def left(self, host: str, refused: bool = False) -> float:
+        """How many seconds the host's pause still lasts; 0 when it isn't paused. `refused`: only a pause that the host
+        itself caused counts, not a rest because its allowance was used."""
         row = self._one(
-            "SELECT extract(epoch FROM paused_until - now())::float8 FROM fetch_limits "
-            "WHERE host = %(host)s AND paused_until > now()",
-            {"host": host},
+            "SELECT extract(epoch FROM paused_until - now())::float8 FROM fetch_limits WHERE host = %(host)s "
+            "AND paused_until > now() AND (NOT %(refused)s OR refused_until > now() OR challenges > 0)",
+            {"host": host, "refused": refused},
         )
         return row[0] if row else 0.0
 
@@ -182,14 +234,15 @@ class _Read(threading.local):
 
     errors: int = 0
     forbidden: frozenset[str] = frozenset()  # hosts that answered 403 in this read
+    single: bool = False  # it is about one job's page, not a board
 
 
 READ = _Read()
 
 
-def start_read() -> None:
-    """Forget errors from the previous read on this thread."""
-    READ.errors = 0
+def start_read(single: bool = False) -> None:
+    """Forget errors from the previous read on this thread. `single`: what follows is about one job's page."""
+    READ.errors, READ.single = 0, single
     READ.forbidden = frozenset()
 
 
@@ -201,24 +254,32 @@ def read_had_errors() -> bool:
 # Hosts where many companies share one server that rate-limits as a whole: every tenant on a Workday
 # cluster (acme.wd5.myworkdayjobs.com, other.wd5.myworkdayjobs.com) takes turns as wd5.myworkdayjobs.com.
 SHARED_SERVERS = ("myworkdayjobs.com", "myworkdaysite.com")
-# Systems with one limit for all their companies' sites together (six Eightfold sites refused within 12 seconds of each
-# other on 2026-12-31): every site takes turns under the system's own name, and a pause holds for all of them.
+# Systems that refuse all their companies' sites together (six Eightfold sites answered 403 within 12 seconds of each
+# other on 2026-12-31): every site takes turns under the system's own name. A 403 pauses all of them. A 429 pauses only
+# the site that said it: NVIDIA's search did after three pages, while the others answered on.
 ONE_LIMIT = ("eightfold.ai",)
 
 
-def closed_sql(host: str) -> str:
-    """SQL: whether single job pages of the host in this column or expression must wait: it is paused, or it
-    showed two or more browser checks in a row and its pause ended less than an hour ago. Its boards ask first then:
-    each has many jobs, and one that is refused lets the others go before it (run.py)."""
-    return f"""EXISTS (
-        SELECT 1 FROM fetch_limits f WHERE f.host = {host}
-          AND f.paused_until > now() - CASE WHEN f.challenges > 1 THEN interval '1 hour' ELSE interval '0' END)"""
+def closed_sql(*hosts: str) -> str:
+    """SQL: whether single job pages of any host in these columns or expressions must wait: it is paused, or they
+    have had their half of its allowance, or it showed two or more browser checks in a row and its pause ended less than
+    an hour ago. Its boards ask first then: each has many jobs, and one that is refused lets the others go before it
+    (run.py). Ask for both names of a link: pace_key_sql() and site_sql()."""
+    closed = """(SELECT f.host FROM fetch_limits f WHERE
+        f.paused_until > now() - CASE WHEN f.challenges > 1 THEN interval '1 hour' ELSE interval '0' END
+        OR (f.asked >= ceil(f.allowance * 0.5) AND f.hour_from > now() - interval '1 hour'))"""
+    return "(" + " OR ".join(f"{host} IN {closed}" for host in hosts) + ")"  # read once, not for each job
+
+
+def site_sql(url: str) -> str:
+    """SQL: the host of the link in column `url`. A site of ONE_LIMIT can be paused by itself."""
+    return f"lower(split_part({url}, '/', 3))"
 
 
 def pace_key_sql(url: str) -> str:
     """pace_key() for a query: an SQL expression for the host the link in column `url` takes turns under. Plain
     string functions, because the describe queue runs it on every waiting job (a regexp took 20 seconds on 80,000)."""
-    host = f"lower(split_part({url}, '/', 3))"
+    host = site_sql(url)
     shared = " ".join(
         f"WHEN right({host}, {len(s) + 1}) = '.{s}' THEN split_part({host}, '.', -3) || '.{s}'" for s in SHARED_SERVERS
     )
@@ -240,6 +301,16 @@ def pace_key(host: str) -> str:
     return host
 
 
+def left_after(limiter: Limiter, e: BaseException) -> float:
+    """How many seconds to leave a source alone after this failure of its host: what is left of the host's pause."""
+    if isinstance(e, HostPaused):
+        return e.left
+    if isinstance(e, httpx.HTTPStatusError) and e.response.status_code == 429:
+        host = (e.request.url.host or "").lower()
+        return max(limiter.left(host), limiter.left(pace_key(host)), limiter.settings.min_pause.total_seconds())
+    return 0
+
+
 class PoliteTransport(httpx.BaseTransport):
     """An httpx transport that books a turn per request and pauses hosts that answer 429, 403 or a browser check."""
 
@@ -252,8 +323,11 @@ class PoliteTransport(httpx.BaseTransport):
     def handle_request(self, request: httpx.Request) -> httpx.Response:
         """Wait for the host's turn, send, and note failures and slow-down answers. A browser check is raised as
         Challenged: some come with a 2xx status, and a feed would take the page for its answer."""
-        host = pace_key(request.url.host or "")
+        site = (request.url.host or "").lower()
+        host = pace_key(site)
         try:
+            if host in ONE_LIMIT and site != host:
+                self.limiter.wait_turn(site, 0)  # the company's own pause and allowance; the turns are the system's
             challenges = self.limiter.wait_turn(host)
             response = self.inner.handle_request(request)
             wait = retry_after(response.headers.get("retry-after"))
@@ -267,7 +341,7 @@ class PoliteTransport(httpx.BaseTransport):
         if response.status_code == 429 or (
             response.status_code == 403 and not one_page and (wait is not None or host in READ.forbidden)
         ):
-            self.limiter.pause(host, wait)
+            self.limiter.pause(site if response.status_code == 429 and host in ONE_LIMIT else host, wait)
         elif challenges:
             self.limiter.answered(host, challenges, response.is_success or response.is_redirect or one_page)
         if response.status_code == 403 and not one_page:
