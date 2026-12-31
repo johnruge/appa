@@ -62,7 +62,7 @@ def _quietly(work: Callable, failed, *args):
 
 
 # Error classes that say nothing about the source itself: its host is left alone for a while (limits.py).
-HOST_WAITS = ("paused", "challenge")
+HOST_WAITS = ("paused", "challenge", "http_429")
 
 
 class Skipped(Exception):
@@ -212,15 +212,18 @@ class Poller:
             def call():
                 """Read the company's board."""
                 opts = FeedOptions(queries=(), max_results=s.max_results)
-                if reader is None:
+                dated = source["name"] == "eightfold"  # every posting has its exact date
+                if reader is None and not dated:
                     return feed.fetch(source["slug"], opts)
                 came: list[Listing] = []
                 try:
+                    if reader is None:
+                        return feed.fetch(source["slug"], opts, out=came)
                     got = reader(source["slug"], opts, out=came)
-                except limits.HostPaused:  # refused on a later page: the newest postings are in
-                    if not came or not source["backfilled"]:  # (a first read must know which postings are old)
+                except limits.HostPaused as e:  # refused on a later page: the newest postings are in
+                    if not came or not (source["backfilled"] or dated):  # (a first read must know which are old)
                         raise
-                    reached_end[0], source["cut"] = False, True
+                    reached_end[0], source["cut"] = False, error_class(e)
                     return came
                 reached_end[0] = bool(got.complete)
                 return got.listings
@@ -270,7 +273,7 @@ class Poller:
                 )
             return None
         except Exception as e:  # any failure of one source is recorded, never fatal to the loop
-            return self._failed(source, started, error_class(e), getattr(e, "left", 0))
+            return self._failed(source, started, error_class(e), limits.left_after(self.limiter, e))
         try:
             saved = self._save(source, started, listings, complete)
         except Exception as e:
@@ -291,12 +294,12 @@ class Poller:
                     conn.execute(
                         """
                         UPDATE sources SET failures = 0, enabled = true, next_poll_at = %(next)s,
-                          last_ok_at = CASE WHEN %(cut)s THEN last_ok_at ELSE %(now)s END,
-                          last_error = CASE WHEN %(cut)s THEN 'challenge' END WHERE id = %(id)s
+                          last_ok_at = CASE WHEN %(cut)s::text IS NULL THEN %(now)s ELSE last_ok_at END,
+                          last_error = %(cut)s WHERE id = %(id)s
                         """,  # after a read that was cut short, the next still has old postings to find (is_backfill)
                         {
                             "next": now + source["poll_every"] + jitter,
-                            "cut": source.get("cut", False),
+                            "cut": source.get("cut"),
                             "now": now,
                             "id": source["id"],
                         },
