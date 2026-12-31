@@ -253,6 +253,8 @@ def test_the_queue_and_the_limiter_agree_on_what_a_host_is(pg):
         "https://notmyworkdayjobs.com/x",
         "https://jpmc.fa.oraclecloud.com/x/job/1",
         "https://job-boards.greenhouse.io/acme/jobs/1",
+        "https://caci.eightfold.ai/careers/job/1?domain=caci.com",
+        "https://noteightfold.ai/x",
     ]
     with pg.connect() as c:
         for url in urls:
