@@ -61,6 +61,15 @@ export function AgentsPage() {
       </section>
 
       <details className="fold">
+        <summary>Connect it as a tool (MCP)</summary>
+        <p>
+          If your agent takes MCP servers, give it this address: <code>{site}/mcp</code>. It can then search jobs, read
+          one, and match a résumé. It only reads, so it can't apply for you. In Claude Code:
+        </p>
+        <p><code>claude mcp add --transport http appa {site}/mcp</code></p>
+      </details>
+
+      <details className="fold">
         <summary>Try it in your browser</summary>
         <p>
           This asks for five new-grad or entry data analyst jobs from the last week that sponsor visas:{" "}

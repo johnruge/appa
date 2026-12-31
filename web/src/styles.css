@@ -174,6 +174,15 @@ details[open] summary { margin-bottom: 0.375rem; }
 .sheet legend { float: left; width: 100%; padding: 0.5rem 1rem 0.375rem; font-weight: 600; grid-column: 1 / -1; }
 .sheet legend + * { clear: both; }
 html:has(dialog[open]) { overflow: hidden; }
+/* On a phone, each kind of filter is one line that opens. */
+.kind { border-bottom: 1px solid var(--hair); }
+.kind summary { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 3.25rem; padding: 0.25rem 1rem; list-style: none; font-weight: 600; }
+.kind summary::-webkit-details-marker { display: none; }
+.kind[open] summary { margin: 0; }
+.kind[open] .arrow { transform: rotate(180deg); }
+.kind summary:focus-visible { outline-offset: -3px; }
+.kind .set { flex: 1; min-width: 0; text-align: right; font-weight: 400; font-size: 0.875rem; color: var(--muted); }
+.kind > div { padding-bottom: 0.75rem; }
 
 /* The least pay: an amount between a minus and a plus. */
 .amount { display: flex; align-items: center; gap: 0.75rem; clear: both; padding: 0.5rem 1rem; }
@@ -339,28 +348,33 @@ noscript .fallback { max-width: 70.5rem; margin: 0 auto; padding: 0 1.25rem 2rem
   .notes { grid-template-columns: minmax(0, 1fr); }
   .terms { grid-template-columns: minmax(0, 1fr); }
   .terms dd { margin-bottom: 0.5rem; }
-  /* Apply stays on the right, beside the stacked lines. */
+  /* Apply stays on the right, beside the title. */
   .results article.row { grid-template-columns: minmax(0, 1fr) 5rem; gap: 0 1rem; }
   .heading { display: block; }
   .heading span { display: none; }
   .results article.row > div { grid-column: 1; }
-  .results .apply-button { grid-column: 2; grid-row: 1 / span 3; }
+  .results article.row > .when { grid-column: 2; grid-row: 2; text-align: center; } /* under Apply, so a job takes one line less */
+  .results .place { -webkit-line-clamp: 1; line-clamp: 1; }
+  .results .apply-button { grid-column: 2; grid-row: 1; align-self: start; }
   .results .where { display: flex; flex-wrap: wrap; gap: 0 0.5rem; }
   .results .where p + p::before { content: "· "; }
-  .results .when { text-align: left; }
-}
-@media (max-width: 22rem) {
-  .top nav { gap: 0.75rem; font-size: 0.8125rem; } /* one line on the smallest phones */
 }
 @media (max-width: 40rem) {
-  main, main.board { padding-top: 2rem; }
+  :root { font-size: 16px; } /* a little bigger than on a laptop: the small text is hard to read on a phone */
+  main { padding-top: 2rem; }
+  main.board { padding-top: 1rem; padding-bottom: 1rem; }
+  .intro { margin-bottom: 0.75rem; }
+  .intro h1 { font-size: 1.25rem; text-wrap: balance; }
+  .top nav { gap: 1.25rem; }
   /* The numbers don't fit, so the page is said in words. */
   .pager ol.numbers { display: none; }
   .pager .of { display: block; }
-  /* The filter buttons are one row that slides sideways, with All filters first so it is never out of sight. */
-  .pills { flex-wrap: nowrap; overflow-x: auto; margin: 0 -1.25rem; padding: 0.125rem 1.25rem; scrollbar-width: none; }
-  .pills > * { flex: none; }
+  /* Three filter buttons share the width, Filters first; it holds every filter, so nothing slides sideways. */
+  .filters { margin-top: 0.75rem; }
+  .pills > .opener, .pill.all { flex: 1 1 5rem; min-width: 0; }
+  .pills .pill { width: 100%; padding: 0 0.5rem; }
   .pill.all { order: -1; }
+  .pill .words { overflow: hidden; text-overflow: ellipsis; line-height: 1.4; }
   /* Below 16px, iPhones zoom in when an input is tapped. */
   input, input.place, select.month { font-size: 16px; }
   .posting header, .points { padding-left: 1rem; padding-right: 1rem; }
@@ -371,8 +385,9 @@ noscript .fallback { max-width: 70.5rem; margin: 0 auto; padding: 0 1.25rem 2rem
   .glance { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* With room for it, the board fills the window and only the jobs scroll, in a framed table: the search, the filters, the
-column names and the page links stay where they are. The table never gets shorter than 18rem; past that, the page scrolls too. */
-@media (min-width: 48.0625rem) and (min-height: 40rem) {
+column names and the page links stay where they are. The table never gets shorter than 18rem (less on a phone); past that, the page scrolls too. A phone on its
+side, or a very short one, has no room for it and scrolls as a whole. */
+@media (min-width: 48.0625rem) and (min-height: 40rem), (max-width: 48rem) and (min-height: 34rem) {
   main.board { min-height: calc(100dvh - var(--bar)); display: flex; flex-direction: column; padding-top: 1.5rem; padding-bottom: 1rem; }
   .board .intro { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1.5rem; margin-bottom: 1rem; }
   .board .intro h1 { margin: 0; }
@@ -382,4 +397,18 @@ column names and the page links stay where they are. The table never gets shorte
   .results article.row { padding: 0.75rem 1rem; }
   .results article.row:hover { background: var(--wash); }
   .results .empty { padding: 1rem; }
+}
+@media (max-width: 48rem) and (min-height: 34rem) {
+  main.board { padding-top: 1rem; padding-bottom: 0.625rem; }
+  .board .intro { margin-bottom: 0.75rem; }
+  .results, .results[aria-busy="true"] { min-height: 17rem; margin-top: 0.75rem; }
+  .heading { padding: calc(0.375rem + 1px) 0.875rem 0.375rem; }
+  .results article.row { padding: 0.625rem 0.875rem; }
+  .pager { padding-top: 0.625rem; }
+}
+/* One line for the top bar on the smallest phones. */
+@media (max-width: 24rem) {
+  .top { gap: 0.5rem; }
+  .top .brand { font-size: 1.75rem; }
+  .top nav { gap: 0.875rem; font-size: 0.8125rem; }
 }

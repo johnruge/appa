@@ -22,6 +22,7 @@ const LABELS: Record<Kind, string> = {
 };
 const KINDS = Object.keys(LABELS) as Kind[];
 const IN_ROW = 6; // the first six always have a button; the others get one while they are on or open
+const ON_PHONE: Kind[] = ["level", "place"]; // what fits beside Filters on a phone; Filters has the rest
 
 const WINDOW_NAMES: Record<string, string> = {
   all: "Any time", "1d": "Last 24 hours", "3d": "Last 3 days", week: "This week", month: "This month", "90d": "Last 3 months",
@@ -66,6 +67,12 @@ export function buttonWords(f: Filters, kind: Kind): { words: string; on: boolea
   return { words: short ? all : `${LABELS[kind]} · ${values.length}`, on: true };
 }
 
+/** The same on a phone, where a button has room for one value: "Level · 2". */
+function shortWords(f: Filters, kind: Kind): { words: string; on: boolean } {
+  const values = picked(f, kind);
+  return values.length > 1 ? { words: `${LABELS[kind]} · ${values.length}`, on: true } : buttonWords(f, kind);
+}
+
 /** The view with one kind of filter back at its default. */
 export function cleared(f: Filters, kind: Kind): Filters {
   const { levels, window, family, place, sponsorship, workplace, jobType, salaryMin, citizenship, clearance } = DEFAULTS;
@@ -97,14 +104,17 @@ type Props = {
   places?: Place[]; // for the location box
   total?: number | null; // how many jobs match now; null while that is loading
   set: (next: Filters) => void;
-  start?: Kind; // the list that is open at first; none unless a test asks
+  start?: Kind | "all"; // the list that is open at first; none unless a test asks
+  phone?: boolean; // the phone layout, whatever the screen; for tests
 };
 
 /** The row of filter buttons, and whichever list or panel is open. */
-export function FilterBar({ filters: f, facets, places = [], total = null, set, start }: Props) {
+export function FilterBar({ filters: f, facets, places = [], total = null, set, start, phone }: Props) {
   const [open, setOpen] = useState<Kind | "all" | null>(start ?? null);
-  const narrow = useNarrow();
-  const row = KINDS.filter((kind, i) => i < IN_ROW || kind === open || buttonWords(f, kind).on);
+  const small = useNarrow();
+  const narrow = phone ?? small;
+  const row = narrow ? ON_PHONE : KINDS.filter((kind, i) => i < IN_ROW || kind === open || buttonWords(f, kind).on);
+  const howMany = KINDS.filter((kind) => buttonWords(f, kind).on).length;
   const close = () => {
     settle();
     setOpen(null);
@@ -116,13 +126,13 @@ export function FilterBar({ filters: f, facets, places = [], total = null, set, 
     <section className="filters" aria-label="Filters">
       <div className="pills">
         {row.map((kind) => {
-          const { words, on } = buttonWords(f, kind);
+          const { words, on } = (narrow ? shortWords : buttonWords)(f, kind);
           const list = open === kind && !narrow;
           return (
             <Opener key={kind} label={LABELS[kind]} open={list} onClose={close} button={
               <button type="button" className="pill" data-on={on || undefined} aria-haspopup="dialog" aria-expanded={open === kind}
                 aria-label={on ? `${LABELS[kind]}: ${words}` : undefined} onClick={() => setOpen(open === kind ? null : kind)}>
-                {words}<Icon name="arrow" />
+                {narrow ? <span className="words">{words}</span> : words}<Icon name="arrow" />
               </button>
             }>
               <div className="body" data-kind={kind}>{choices(kind)}</div>
@@ -130,21 +140,35 @@ export function FilterBar({ filters: f, facets, places = [], total = null, set, 
             </Opener>
           );
         })}
-        <button type="button" className="pill all" aria-haspopup="dialog" onClick={() => setOpen("all")}>All filters</button>
+        <button type="button" className="pill all" aria-haspopup="dialog" onClick={() => setOpen("all")}>
+          {narrow ? `Filters${howMany ? ` · ${howMany}` : ""}` : "All filters"}
+        </button>
         {/* Only an address can ask for these two, so all there is to do is take them off. */}
         {f.deadlineWithin !== null && <Chip on onClick={() => set({ ...f, deadlineWithin: null })}>{`Closes within ${f.deadlineWithin} days ×`}</Chip>}
         {f.hideReposts && <Chip on onClick={() => set({ ...f, hideReposts: false })}>No reposts ×</Chip>}
-        {changed(f) && <button type="button" className="quiet" onClick={() => set(everything)}>Reset</button>}
+        {changed(f) && !narrow && <button type="button" className="quiet" onClick={() => set(everything)}>Reset</button>}
       </div>
       {open !== null && (open === "all" || narrow) && (
         <Sheet title={open === "all" ? "All filters" : LABELS[open]} full={open === "all"} onClose={close}
           foot={(done) => <Foot total={total} reset={() => set(open === "all" ? everything : cleared(f, open))} done={done} />}>
           {open === "all"
-            ? KINDS.map((kind) => <fieldset key={kind} data-kind={kind}><legend>{LABELS[kind]}</legend>{choices(kind)}</fieldset>)
+            ? narrow ? KINDS.map((kind) => <Fold key={kind} kind={kind} f={f}>{choices(kind)}</Fold>)
+            : KINDS.map((kind) => <fieldset key={kind} data-kind={kind}><legend>{LABELS[kind]}</legend>{choices(kind)}</fieldset>)
             : <div data-kind={open}>{choices(open)}</div>}
         </Sheet>
       )}
     </section>
+  );
+}
+
+/** One kind of filter in the phone's panel: its name and what it is set to, and its choices once it is tapped. */
+function Fold({ kind, f, children }: { kind: Kind; f: Filters; children: ReactNode }) {
+  const { words, on } = buttonWords(f, kind);
+  return (
+    <details className="kind">
+      <summary><span>{LABELS[kind]}</span><span className="set">{on ? words : "Any"}</span><Icon name="arrow" /></summary>
+      <div role="group" aria-label={LABELS[kind]} data-kind={kind}>{children}</div>
+    </details>
   );
 }
 

@@ -38,7 +38,7 @@ export function Badges({ reposted, closed, closeMatch }: { reposted: boolean; cl
   );
 }
 
-/** How big and fresh the board is, from /api/stats ("47,067 open jobs · 552 new today · updated 2 min ago"). */
+/** How big and fresh the board is, from /api/stats ("47,067 U.S. jobs · 552 new today · updated 2 min ago"). */
 export function Freshness() {
   const [stats, setStats] = useState<Stats | null>(null);
   useEffect(() => {
@@ -48,7 +48,7 @@ export function Freshness() {
   }, []);
   if (!stats) return null;
   const read = stats.last_read_at ? ` · updated ${ago(stats.last_read_at)}` : "";
-  return <>{`${stats.jobs_live.toLocaleString("en-US")} open jobs · ${stats.new_today.toLocaleString("en-US")} new today${read}`}</>;
+  return <>{`${stats.jobs_live.toLocaleString("en-US")} U.S. jobs · ${stats.new_today.toLocaleString("en-US")} new today${read}`}</>;
 }
 
 const LINES = { arrow: "M2 4l4 4 4-4", cross: "M2 2l8 8M10 2l-8 8", minus: "M2 6h8", plus: "M2 6h8M6 2v8" };

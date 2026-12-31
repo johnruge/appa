@@ -15,7 +15,7 @@ export function AboutPage() {
       <div className="notes">
         <section>
           <h2>Straight from the source</h2>
-          <p>Jobs come from company job boards, in every field. Each one links to the employer's page, and you apply there.</p>
+          <p>appa reads thousands of company job boards several times a day, in every field. Each one links to the employer's page, and you apply there.</p>
         </section>
         <section>
           <h2>Tags you can trust</h2>
