@@ -27,6 +27,7 @@ HOST_GAPS = (
     ("myworkdayjobs.com", 2.0),
     ("myworkdaysite.com", 2.0),
     ("oraclecloud.com", 2.0),
+    ("eightfold.ai", 3.0),  # for all its companies together; about two requests a second made it refuse them all
 )
 
 # Board ATSs whose read stops at a fixed number of rows (the feed reads at most MAX_PAGES pages of PAGE rows,

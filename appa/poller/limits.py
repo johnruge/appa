@@ -201,6 +201,9 @@ def read_had_errors() -> bool:
 # Hosts where many companies share one server that rate-limits as a whole: every tenant on a Workday
 # cluster (acme.wd5.myworkdayjobs.com, other.wd5.myworkdayjobs.com) takes turns as wd5.myworkdayjobs.com.
 SHARED_SERVERS = ("myworkdayjobs.com", "myworkdaysite.com")
+# Systems with one limit for all their companies' sites together (six Eightfold sites refused within 12 seconds of each
+# other on 2026-12-31): every site takes turns under the system's own name, and a pause holds for all of them.
+ONE_LIMIT = ("eightfold.ai",)
 
 
 def closed_sql(host: str) -> str:
@@ -219,16 +222,21 @@ def pace_key_sql(url: str) -> str:
     shared = " ".join(
         f"WHEN right({host}, {len(s) + 1}) = '.{s}' THEN split_part({host}, '.', -3) || '.{s}'" for s in SHARED_SERVERS
     )
+    shared += "".join(f" WHEN right({host}, {len(s) + 1}) = '.{s}' THEN '{s}'" for s in ONE_LIMIT)
     return f"CASE {shared} ELSE {host} END"
 
 
 def pace_key(host: str) -> str:
-    """The name a host takes turns under: the shared server for multi-company hosts, else the host."""
+    """The name a host takes turns under: the shared server for multi-company hosts, the
+    system for one with a single limit, else the host."""
     host = host.lower()
     for suffix in SHARED_SERVERS:
         if host.endswith("." + suffix):
             parts = host.split(".")
             return ".".join(parts[-3:])
+    for suffix in ONE_LIMIT:
+        if host.endswith("." + suffix):
+            return suffix
     return host
 
 
