@@ -35,6 +35,18 @@ test("a button that is on says what it is set to, or how many when that is long"
   expect(bar("?family=software")).toContain('aria-label="Field: Software"');
 });
 
+test("a phone has three buttons that fit, and Filters holds every filter and what it is set to", () => {
+  const words = (html: string) => [...html.matchAll(/class="words">([^<]*)/g)].map((m) => m[1]);
+  expect(words(bar("", { phone: true }))).toEqual(["Level · 2", "Location"]);
+  expect(words(bar("?level=intern&place=US-CA&family=software", { phone: true }))).toEqual(["Intern", "California"]);
+  expect(bar("", { phone: true })).toContain(">Filters · 2</button>");
+  expect(bar("?level=all&window=all", { phone: true })).toContain(">Filters</button>");
+  const all = bar("?family=software", { phone: true, start: "all" });
+  const lines = [...all.matchAll(/<summary><span>([^<]*)<\/span><span class="set">([^<]*)/g)].map((m) => `${m[1]}: ${m[2]}`);
+  expect(lines).toEqual(["Level: New grad, Entry", "Field: Software", "Location: Any", "Dropped: Last 3 months", "Visa: Any", "Workplace: Any",
+    "Job type: Any", "Pay: Any", "Citizenship: Any"]);
+});
+
 test("a filter from All filters gets a button in the row while it is on", () => {
   expect(buttons("?job_type=full_time&salary_min=80000&citizenship=not_mentioned&clearance=not_mentioned").slice(6)).toEqual([
     "*Full time", "*$80,000+", "*Open to all", "All filters",
