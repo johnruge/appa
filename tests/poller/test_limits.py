@@ -549,10 +549,23 @@ def test_each_refusal_in_a_row_doubles_the_pause_up_to_a_day(poller, pg):
         lengths.append(round(float(_row(pg, "no.example")["paused_for"]) / 60))
         _age(pg, "no.example", lengths[-1] // 60 + 1)
     assert lengths == [10, 20, 40, 80, 160, 320, 640, 1280, 1440]
-    _age(pg, "no.example", 25)  # a day without a refusal
-    _ask(poller, "no.example", 1)
+    for _ in range(2):  # a good hour, and the next begins
+        _ask(poller, "no.example", 1)
+        _age(pg, "no.example", 1)
     poller.limiter.pause("no.example")
     assert round(float(_row(pg, "no.example")["paused_for"]) / 60) == 10
+
+
+def test_a_healthy_site_that_refuses_now_and_then_keeps_its_speed(poller, pg):
+    host = "boards-api.example"
+    for _ in range(6):  # one refusal, and hours of good answers before the next
+        for _ in range(3):
+            _ask(poller, host, 30)
+            _age(pg, host, 1)
+        poller.limiter.pause(host)
+        assert round(float(_row(pg, host)["paused_for"]) / 60) == 10
+        assert _limit(pg, host)["allowance"] is None
+        _age(pg, host, 1)
 
 
 def test_requests_refused_together_count_once_and_a_longer_wait_is_still_honored(poller, pg):
@@ -564,16 +577,15 @@ def test_requests_refused_together_count_once_and_a_longer_wait_is_still_honored
     assert float(_row(pg, "busy.example")["paused_for"]) > 3500
 
 
-def test_a_site_that_refuses_twice_gets_an_allowance_that_grows_while_it_accepts_it(poller, pg):
+def test_a_site_that_refuses_twice_gets_an_allowance_that_follows_what_it_accepts(poller, pg):
     host = "strict.example"
-    _ask(poller, host, 50)
-    assert _limit(pg, host)["allowance"] is None
+    _ask(poller, host, 51)
     poller.limiter.pause(host)
     assert _limit(pg, host)["allowance"] is None  # once can be chance
-    _age(pg, host, 1)
-    _ask(poller, host, 21)
-    poller.limiter.pause(host)
-    assert _limit(pg, host)["allowance"] == 40  # it had taken 50 in the hour before: four fifths of that
+    _age(pg, host, 3)
+    _ask(poller, host, 1)
+    poller.limiter.pause(host)  # its first answer after a long rest: the 50 of before still count
+    assert _limit(pg, host)["allowance"] == 40
     _age(pg, host, 2)
     _ask(poller, host, 40)
     with pytest.raises(limits.HostPaused) as e:  # the site isn't asked again: this wait is ours
@@ -581,12 +593,59 @@ def test_a_site_that_refuses_twice_gets_an_allowance_that_grows_while_it_accepts
     assert 3400 < e.value.left <= 3600 and _limit(pg, host)["refusals"] == 2
     _age(pg, host, 1)
     _ask(poller, host, 50)
-    assert _limit(pg, host)["allowance"] == 50
-    with pytest.raises(limits.HostPaused):
-        poller.limiter.wait_turn(host)
+    assert _limit(pg, host) == {"asked": 50, "allowance": 50, "refusals": 0}
+    poller.limiter.pause(host)
+    assert _limit(pg, host)["allowance"] == 25  # it refused within its allowance
     _age(pg, host, 24 * 8)
     _ask(poller, host, 80)
     assert _limit(pg, host) == {"asked": 80, "allowance": None, "refusals": 0}
+
+
+def _allow(pg, host, allowance):
+    """Give a host this hourly allowance, nothing of it used."""
+    with pg.connect() as c:
+        c.execute(
+            "INSERT INTO fetch_limits (host, allowance, refused_until) VALUES (%s, %s, now() - interval '2 hours')",
+            (host, allowance),
+        )
+
+
+def test_single_job_pages_leave_half_of_the_allowance_to_boards(poller, pg):
+    _allow(pg, "small.example", 5)
+    limits.start_read(single=True)
+    _ask(poller, "small.example", 3)
+    with pytest.raises(limits.HostPaused):
+        poller.limiter.wait_turn("small.example")
+    with pg.connect() as c:
+        assert c.execute(f"SELECT {limits.closed_sql('%s')} AS closed", ("small.example",)).fetchone()["closed"]
+    limits.start_read()
+    _ask(poller, "small.example", 2)
+    with pytest.raises(limits.HostPaused) as e:
+        poller.limiter.wait_turn("small.example")
+    assert e.value.left > 3000
+
+
+def test_turns_booked_before_the_allowance_ran_out_are_used(poller, pg):
+    host = "line.example"
+    _allow(pg, host, 5)
+    poller.settings.host_gaps = ((host, 0.2),)
+
+    def one(_):
+        """Take a turn; whether the request would have gone out."""
+        try:
+            poller.limiter.wait_turn(host)
+            return True
+        except limits.HostPaused:
+            return False
+
+    with ThreadPoolExecutor(8) as pool:
+        assert sum(pool.map(one, range(8))) == 5
+
+
+def test_a_good_answer_does_not_end_the_pause_after_a_refusal(poller, pg):
+    poller.limiter.pause("both.example")
+    poller.limiter.answered("both.example", 0, True)
+    assert _row(pg, "both.example")["paused_for"] > 500
 
 
 def test_an_allowance_never_falls_below_the_least(poller, pg):
@@ -608,3 +667,49 @@ def test_a_board_whose_site_says_too_many_requests_waits_for_the_pause_and_never
         src = c.execute("SELECT failures, enabled, next_poll_at FROM sources WHERE id = %s", (sid,)).fetchone()
     wait = src["next_poll_at"] - poller.clock()
     assert src["failures"] == 0 and src["enabled"] and timedelta(minutes=9) < wait < timedelta(minutes=16)
+
+
+def _jobs(pg, sid, site, n, start):
+    """Jobs of one Eightfold site that wait to be read."""
+    with pg.connect() as c:
+        for i in range(start, start + n):
+            j = c.execute(
+                "INSERT INTO jobs (key, company, company_norm, title, title_norm, url, ats, ats_job_id, first_seen_at, last_seen_at, waiting) "
+                "VALUES (%s, 'A', 'a', 'Analyst', 'analyst', %s, 'eightfold', %s, now() + make_interval(secs => %s), now(), true) RETURNING id",
+                (f"k{i}", f"https://{site}.eightfold.ai/careers/job/{i}?domain={site}.com", str(i), i),
+            ).fetchone()  # fmt: skip
+            c.execute(
+                "INSERT INTO job_sightings (job_id, source_id, url, first_seen_at, last_seen_at) VALUES (%s, %s, '', now(), now())",
+                (j["id"], sid),
+            )
+
+
+def test_a_paused_company_does_not_hold_up_the_others_or_the_link_checks(poller, pg, clock):
+    sid = add_board(pg, slug="easy:easy.com", ats="eightfold")
+    _jobs(pg, sid, "easy", 5, 1)
+    _jobs(pg, sid, "strict", 60, 100)  # newer, so they would come first
+    poller.limiter.pause("strict.eightfold.ai")
+    picked = describe.due(poller.pool, poller.settings, clock.now)
+    assert len(picked) == 5 and all("easy.eightfold" in j["url"] for j in picked)
+    clock.advance(days=30)
+    due = checks.due(poller.pool, poller.settings, clock.now)
+    assert len(due) == 5 and all("easy.eightfold" in j["url"] for j in due)
+
+
+def test_companies_on_the_newer_eightfold_do_not_pause_it_by_being_read(poller, pg, clock):
+    def site(request):
+        """The old address says no, the new one answers."""
+        if "/apply/v2/" in request.url.path:
+            return httpx.Response(403)
+        return httpx.Response(
+            200, json={"data": {"jobDescription": "<p>Analyst in Austin.</p>", "location": "Austin, TX, US"}}
+        )
+
+    poller.transport.inner = httpx.MockTransport(site)
+    poller.limiter.sleep = lambda s: None
+    sid = add_board(pg, slug="new:new.com", ats="eightfold")
+    _jobs(pg, sid, "new", 12, 1)
+    poller.describe_queue()
+    assert float(_row(pg, "eightfold.ai")["paused_for"] or -1) < 0 and _limit(pg, "eightfold.ai")["refusals"] == 0
+    with pg.connect() as c:
+        assert c.execute("SELECT count(*) AS n FROM job_text").fetchone()["n"] == 12

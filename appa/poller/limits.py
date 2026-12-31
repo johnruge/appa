@@ -2,8 +2,9 @@
 
 The turns live in the fetch_limits table, so every poller process shares them: booking a turn moves the
 host's next free slot forward by its gap (config.Settings.gap_for) using the database clock. A 429 pauses
-the host for 10 minutes, twice as long for each refusal in a row up to a day (longer if Retry-After says so), and the
-pause survives restarts. A host that refuses twice gets an hourly allowance, which grows again while it accepts it.
+the host for 10 minutes, twice as long for each further one without a good hour in between, up to a day (longer if
+Retry-After says so), and the pause survives restarts. A host that refuses twice like that gets an hourly allowance,
+which each refusal halves and each good hour raises again.
 A 403 pauses it too when it comes with Retry-After or is the host's second 403 in the same read; a single bare
 403 can just mean "wrong endpoint" (feeds then try another one on that host).
 
@@ -47,42 +48,47 @@ class Challenged(HostPaused):
     """The host answered with a browser check, which has just paused it."""
 
 
-# One request is booked, unless the host is paused or has had its allowance. An hour that was used in full without a
-# refusal raises the allowance by a quarter. A day after the last pause the refusals are forgotten, after a week the
-# allowance too: what a site allows changes.
+# One request is booked, unless the host is paused or has had its allowance (single job pages may use half of it, so
+# that boards always get their turn). An hour that began after the last pause and had no refusal is a good one: it
+# clears the refusals in a row, and raises the allowance by a quarter if half of it or more was used. After a week
+# without a refusal both are forgotten: what a site allows changes.
 _BOOK = """
     INSERT INTO fetch_limits AS f (host, next_at, asked) VALUES (%(host)s, now() + %(gap)s, 1)
     ON CONFLICT (host) DO UPDATE SET next_at = greatest(f.next_at, now()) + %(gap)s,
       paused_until = CASE WHEN f.challenges > 0 THEN now() + %(try)s ELSE f.paused_until END,
       asked = CASE WHEN f.hour_from <= now() - interval '1 hour' THEN 1 ELSE f.asked + 1 END,
-      asked_before = CASE WHEN f.hour_from <= now() - interval '2 hours' THEN 0
-                          WHEN f.hour_from <= now() - interval '1 hour' THEN f.asked ELSE f.asked_before END,
+      most = CASE WHEN f.hour_from <= now() - interval '1 hour' THEN greatest(f.most, f.asked) ELSE f.most END,
       hour_from = CASE WHEN f.hour_from <= now() - interval '1 hour' THEN now() ELSE f.hour_from END,
-      refusals = CASE WHEN f.refused_until < now() - interval '1 day' THEN 0 ELSE f.refusals END,
+      refusals = CASE WHEN f.refused_until < now() - interval '7 days'
+                        OR f.hour_from <= now() - interval '1 hour' AND f.refused_until <= f.hour_from THEN 0
+                      ELSE f.refusals END,
       allowance = CASE WHEN f.refused_until < now() - interval '7 days' THEN NULL
-                       WHEN f.hour_from <= now() - interval '1 hour' AND f.asked >= f.allowance
-                         AND f.refused_until <= f.hour_from THEN ceil(f.allowance * 1.25)
+                       WHEN f.hour_from <= now() - interval '1 hour' AND f.refused_until <= f.hour_from
+                         AND f.asked >= f.allowance / 2.0 THEN ceil(f.allowance * 1.25)
                        ELSE f.allowance END
-      WHERE f.paused_until <= now() AND (f.allowance IS NULL OR f.asked < f.allowance
+      WHERE f.paused_until <= now() AND (f.allowance IS NULL OR f.asked < ceil(f.allowance * %(part)s)
         OR f.hour_from <= now() - interval '1 hour' OR f.refused_until < now() - interval '7 days')
     RETURNING extract(epoch FROM (next_at - %(gap)s - now()))::float8, challenges
 """
-# A host that has had its allowance rests until its hour is over, so that nothing is picked for it in the meantime.
+# A host that has had its whole allowance rests until its hour is over, so that nothing is picked for it meanwhile.
 _REST = """
     UPDATE fetch_limits SET paused_until = hour_from + interval '1 hour'
     WHERE host = %(host)s AND paused_until <= now() AND asked >= allowance AND hour_from > now() - interval '1 hour'
     RETURNING asked
 """
+# Refusals that come while the pause after another still lasts were out together with it, and count as one with it.
+# The first allowance is a share of the most the host accepted in an hour; each refusal after that halves it.
 _REFUSED = """
     INSERT INTO fetch_limits AS f (host, paused_until, refusals, refused_until)
     VALUES (%(host)s, now() + greatest(%(min)s, %(asked)s), 1, now() + greatest(%(min)s, %(asked)s))
     ON CONFLICT (host) DO UPDATE SET
-      (paused_until, refused_until, refusals, allowance) = (
+      (paused_until, refused_until, refusals, most, allowance) = (
         SELECT greatest(f.paused_until, f.refused_until, now() + n.length), greatest(f.refused_until, now() + n.length),
-               f.refusals + n.counts,
-               CASE WHEN n.counts = 1 AND f.refusals > 0
-                 THEN greatest(%(least)s, floor(greatest(f.asked - 1, f.asked_before) * %(share)s))::int
-                 ELSE f.allowance END
+               f.refusals + n.counts, greatest(f.most, f.asked - 1),
+               CASE WHEN n.counts = 0 THEN f.allowance
+                    WHEN f.allowance IS NOT NULL THEN greatest(%(least)s, f.allowance / 2)
+                    WHEN f.refusals > 0
+                      THEN greatest(%(least)s, floor(greatest(f.most, f.asked - 1) * %(share)s))::int END
         FROM (SELECT c.counts, CASE WHEN c.counts = 1
                 THEN greatest(least(%(min)s * power(2, least(f.refusals, 20)), %(most)s), %(asked)s)
                 ELSE %(asked)s END AS length
@@ -114,6 +120,7 @@ class Limiter:
             "host": host,
             "gap": timedelta(seconds=self.settings.gap_for(host) if gap is None else gap),
             "try": self.settings.challenge_try,
+            "part": 0.5 if READ.single else 1,
         }
         row = self._one(_BOOK, params)
         if row is None:
@@ -122,15 +129,15 @@ class Limiter:
             raise HostPaused(f"{host} is paused", self.left(host), host)
         wait, challenges = row
         if wait > 0:
-            self.sleep(wait)
-            if not challenges and (left := self.left(host)):
+            self.sleep(wait)  # (a turn that was booked before the allowance ran out is still good)
+            if not challenges and (left := self.left(host, refused=True)):
                 raise HostPaused(f"{host} was paused while this request waited", left, host)
         return challenges
 
     def pause(self, host: str, seconds: float | None = None) -> None:
-        """Leave a host that refused a request alone: min_pause, doubled for each refusal in a row up to refuse_most, or
-        the `seconds` it asked for if that is more (up to max_pause). From the second refusal on it also gets an
-        hourly allowance, under what it had accepted. Requests that were out together count as one refusal."""
+        """Leave a host that refused a request alone: min_pause, doubled for each refusal without a good hour in between
+        up to refuse_most, or the `seconds` it asked for if that is more (up to max_pause). From the second such refusal
+        on it also has an hourly allowance. Requests that were out together count as one refusal."""
         s = self.settings
         got = self._one(
             _REFUSED,
@@ -170,19 +177,20 @@ class Limiter:
         with self.pool.connection() as conn:
             conn.execute(
                 """
-                UPDATE fetch_limits SET paused_until = '-infinity',
+                UPDATE fetch_limits SET paused_until = coalesce(refused_until, '-infinity'),
                   challenges = CASE WHEN %(good)s THEN 0 ELSE challenges END
                 WHERE host = %(host)s AND challenges = %(before)s
                 """,
                 {"host": host, "before": before, "good": good},
             )
 
-    def left(self, host: str) -> float:
-        """How many seconds the host's pause still lasts; 0 when it isn't paused."""
+    def left(self, host: str, refused: bool = False) -> float:
+        """How many seconds the host's pause still lasts; 0 when it isn't paused. `refused`: only a pause that the host
+        itself caused counts, not a rest because its allowance was used."""
         row = self._one(
-            "SELECT extract(epoch FROM paused_until - now())::float8 FROM fetch_limits "
-            "WHERE host = %(host)s AND paused_until > now()",
-            {"host": host},
+            "SELECT extract(epoch FROM paused_until - now())::float8 FROM fetch_limits WHERE host = %(host)s "
+            "AND paused_until > now() AND (NOT %(refused)s OR refused_until > now() OR challenges > 0)",
+            {"host": host, "refused": refused},
         )
         return row[0] if row else 0.0
 
@@ -226,14 +234,15 @@ class _Read(threading.local):
 
     errors: int = 0
     forbidden: frozenset[str] = frozenset()  # hosts that answered 403 in this read
+    single: bool = False  # it is about one job's page, not a board
 
 
 READ = _Read()
 
 
-def start_read() -> None:
-    """Forget errors from the previous read on this thread."""
-    READ.errors = 0
+def start_read(single: bool = False) -> None:
+    """Forget errors from the previous read on this thread. `single`: what follows is about one job's page."""
+    READ.errors, READ.single = 0, single
     READ.forbidden = frozenset()
 
 
@@ -251,19 +260,26 @@ SHARED_SERVERS = ("myworkdayjobs.com", "myworkdaysite.com")
 ONE_LIMIT = ("eightfold.ai",)
 
 
-def closed_sql(host: str) -> str:
-    """SQL: whether single job pages of the host in this column or expression must wait: it is paused, or it
-    showed two or more browser checks in a row and its pause ended less than an hour ago. Its boards ask first then:
-    each has many jobs, and one that is refused lets the others go before it (run.py)."""
-    return f"""EXISTS (
-        SELECT 1 FROM fetch_limits f WHERE f.host = {host}
-          AND f.paused_until > now() - CASE WHEN f.challenges > 1 THEN interval '1 hour' ELSE interval '0' END)"""
+def closed_sql(*hosts: str) -> str:
+    """SQL: whether single job pages of any host in these columns or expressions must wait: it is paused, or they
+    have had their half of its allowance, or it showed two or more browser checks in a row and its pause ended less than
+    an hour ago. Its boards ask first then: each has many jobs, and one that is refused lets the others go before it
+    (run.py). Ask for both names of a link: pace_key_sql() and site_sql()."""
+    closed = """(SELECT f.host FROM fetch_limits f WHERE
+        f.paused_until > now() - CASE WHEN f.challenges > 1 THEN interval '1 hour' ELSE interval '0' END
+        OR (f.asked >= ceil(f.allowance * 0.5) AND f.hour_from > now() - interval '1 hour'))"""
+    return "(" + " OR ".join(f"{host} IN {closed}" for host in hosts) + ")"  # read once, not for each job
+
+
+def site_sql(url: str) -> str:
+    """SQL: the host of the link in column `url`. A site of ONE_LIMIT can be paused by itself."""
+    return f"lower(split_part({url}, '/', 3))"
 
 
 def pace_key_sql(url: str) -> str:
     """pace_key() for a query: an SQL expression for the host the link in column `url` takes turns under. Plain
     string functions, because the describe queue runs it on every waiting job (a regexp took 20 seconds on 80,000)."""
-    host = f"lower(split_part({url}, '/', 3))"
+    host = site_sql(url)
     shared = " ".join(
         f"WHEN right({host}, {len(s) + 1}) = '.{s}' THEN split_part({host}, '.', -3) || '.{s}'" for s in SHARED_SERVERS
     )

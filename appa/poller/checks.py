@@ -36,7 +36,7 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
                 AND (j.last_seen_at <= %(due)s OR NOT EXISTS (
                   SELECT 1 FROM job_sightings js JOIN sources s ON s.id = js.source_id
                   WHERE js.job_id = j.id AND s.complete))
-                AND NOT {limits.closed_sql(limits.pace_key_sql("j.url"))}
+                AND NOT {limits.closed_sql(limits.pace_key_sql("j.url"), limits.site_sql("j.url"))}
               ORDER BY coalesce(j.last_checked_at, j.first_seen_at)
               LIMIT %(limit)s FOR UPDATE SKIP LOCKED)
             UPDATE jobs j SET last_checked_at = %(now)s FROM picked WHERE j.id = picked.id
@@ -49,6 +49,7 @@ def due(pool: ConnectionPool, settings: Settings, now: datetime) -> list[dict]:
 def status(url: str) -> int | None:
     """The HTTP status of fetching the link (after redirects); None when there was no answer. Raises HostPaused when
     the link's own host is left alone just now, so that it wasn't asked."""
+    limits.start_read(single=True)
     try:
         http.get_text(url)
         return 200

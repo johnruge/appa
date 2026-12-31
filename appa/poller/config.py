@@ -67,8 +67,8 @@ class Settings:
     default_gap: float = field(default_factory=lambda: _num("POLL_HOST_GAP_SECONDS", 1.0))
     host_gaps: tuple[tuple[str, float], ...] = HOST_GAPS
     min_pause: timedelta = timedelta(minutes=10)  # after a 429 or 403 from a host
-    refuse_most: timedelta = timedelta(days=1)  # min_pause doubles for each refusal in a row, up to this
-    allowance_share: float = 0.8  # of what a host accepted in an hour before it refused: its allowance from then on
+    refuse_most: timedelta = timedelta(days=1)  # min_pause doubles for each refusal without a good hour, up to this
+    allowance_share: float = 0.8  # of the most a host accepted in an hour: its first allowance
     allowance_least: int = 5  # an hour
     max_pause: timedelta = timedelta(hours=6)  # a Retry-After longer than this is cut to this
     challenge_most: timedelta = timedelta(days=1)  # a browser check: min_pause, doubled for each in a row, up to this
