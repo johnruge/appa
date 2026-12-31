@@ -29,7 +29,7 @@ from psycopg.types.json import Jsonb
 
 from appa.core import normalize
 from appa.feeds import Listing
-from appa.poller import publish, scoping, sources, tagging
+from appa.poller import naming, publish, scoping, sources, tagging
 from appa.poller.config import Settings
 
 DROP_WINDOW = timedelta(days=3)
@@ -121,6 +121,11 @@ def _insert(
     return row["id"] if row else None
 
 
+_SAVED = """
+    SELECT id, company, url, title, location, posted_at, first_seen_at, ats_job_id FROM jobs WHERE key = %s FOR UPDATE
+"""
+
+
 def _update(conn: Connection, source: dict, x: Listing, job: dict, now: datetime) -> bool:
     """Note that an existing job was seen again, and take better facts when this source has them. Returns
     whether the title or location changed (the tags read both)."""
@@ -135,6 +140,9 @@ def _update(conn: Connection, source: dict, x: Listing, job: dict, now: datetime
         location = job["location"] if tagging.COUNT_ONLY.match(x.location) and job["location"] else x.location
         if (x.title, location) != (job["title"], job["location"]):
             fields.update(title=x.title, title_norm=normalize.search_text(x.title), location=location)
+        old = job["company"]
+        if x.company != old and (old == naming.NOT_NAMED or naming.placeholder(old, source)):  # saved under a code
+            fields.update(company=x.company, company_norm=normalize.company(x.company))
         if x.ats_job_id and not job["ats_job_id"]:
             fields["ats_job_id"] = x.ats_job_id
     board = source["name"] if is_board else None
@@ -169,7 +177,7 @@ def save_job(
     """Save one listing as a job plus this source's sighting of it; returns (job id, whether it is new). The id is
     None when the job isn't one appa keeps."""
     job = conn.execute(
-        "SELECT id, url, title, location, posted_at, first_seen_at, ats_job_id FROM jobs WHERE key = %s FOR UPDATE",
+        _SAVED,
         (x.key,),
     ).fetchone()
     inserted = retag = False
@@ -183,8 +191,7 @@ def save_job(
             inserted = True
         else:  # another poller inserted it a moment ago
             job = conn.execute(
-                "SELECT id, url, title, location, posted_at, first_seen_at, ats_job_id FROM jobs WHERE key = %s "
-                "FOR UPDATE",
+                _SAVED,
                 (x.key,),
             ).fetchone()
     if job is not None:

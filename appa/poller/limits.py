@@ -170,6 +170,13 @@ def is_challenge(response: httpx.Response) -> bool:
     return any(response.headers.get(name, "").strip().lower() in values for name, values in _CHALLENGES.items())
 
 
+def about_one_page(response: httpx.Response, host: str) -> bool:
+    """Whether a 403 is only about the page that was asked for. Workday's own server answers so, in JSON, for a posting
+    that was taken down; a server that turns us away sends a web page."""
+    kind = response.headers.get("content-type", "").partition(";")[0].strip().lower()
+    return response.status_code == 403 and host.endswith(SHARED_SERVERS) and kind == "application/json"
+
+
 class _Read(threading.local):
     """What happened during the read running on this thread."""
 
@@ -248,13 +255,14 @@ class PoliteTransport(httpx.BaseTransport):
         except Exception:
             READ.errors += 1
             raise
+        one_page = about_one_page(response, host)
         if response.status_code == 429 or (
-            response.status_code == 403 and (wait is not None or host in READ.forbidden)
+            response.status_code == 403 and not one_page and (wait is not None or host in READ.forbidden)
         ):
             self.limiter.pause(host, wait)
         elif challenges:
-            self.limiter.answered(host, challenges, response.is_success or response.is_redirect)
-        if response.status_code == 403:
+            self.limiter.answered(host, challenges, response.is_success or response.is_redirect or one_page)
+        if response.status_code == 403 and not one_page:
             # One 403 may only mean "not this endpoint" (Eightfold's old API on tenants that moved to the new
             # one, and the feed then asks the same host again). A second one, or one with Retry-After, pauses.
             READ.forbidden = READ.forbidden | {host}

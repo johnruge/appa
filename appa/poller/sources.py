@@ -43,8 +43,9 @@ def clean_board(ats: str, slug: str, company: str = "") -> tuple[str, str, str] 
     return ats, slug, company
 
 
-def add_boards(conn: Connection, rows, settings: Settings) -> int:
-    """Insert boards that aren't there yet; returns how many were new."""
+def add_boards(conn: Connection, rows, settings: Settings, names: bool = False) -> int:
+    """Insert boards that aren't there yet; returns how many were new. With `names`, boards that are there take the
+    company names given here (the seed file's are checked by hand)."""
     added = 0
     for row in rows:
         board = clean_board(*row)
@@ -61,6 +62,11 @@ def add_boards(conn: Connection, rows, settings: Settings) -> int:
             (ats, slug, company, _use(feed.public_use), settings.board_every),
         )
         added += cur.rowcount
+        if names and not cur.rowcount and company and company != slug:
+            conn.execute(
+                "UPDATE sources SET company = %s WHERE kind = 'board' AND name = %s AND slug = %s AND company <> %s",
+                (company, ats, slug, company),
+            )
     return added
 
 

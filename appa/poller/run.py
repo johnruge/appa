@@ -33,7 +33,7 @@ from pydantic import ValidationError
 from appa import feeds
 from appa.feeds import FeedOptions, Listing
 from appa.match import model
-from appa.poller import checks, describe, limits, matching, pointing, save, scoping, sources, tagging
+from appa.poller import checks, describe, limits, matching, naming, pointing, save, scoping, sources, tagging
 from appa.poller.config import CAP_MARGIN, READ_CAPS, Settings
 from appa.sources import http
 
@@ -256,7 +256,7 @@ class Poller:
             and len(listings) < s.max_results
             and len(listings) < READ_CAPS.get(source["name"], s.max_results + 1) * CAP_MARGIN
         )
-        return listings[: s.max_results], complete
+        return [naming.named(x, source) for x in listings[: s.max_results]], complete
 
     def run_source(self, source: dict) -> dict | None:
         """Read and save one source, record the run, and set its next read time. Returns the run's counts."""
