@@ -4,8 +4,8 @@
   refuses to start if one isn't, so a new route is private unless someone decides otherwise.
 - A visitor is their address grouped by /24 (IPv4) or /64 (IPv6). X-Forwarded-For is believed only
   when the request came straight from the proxy hop named in TRUSTED_PROXY (Caddy).
-- Only the methods on the lists are answered: GET everywhere, and POST for /api/match, which changes nothing (a résumé
-  is too long, and too private, for an address). There are no CORS headers at all: the page is served from the same
+- Only the methods on the lists are answered: GET everywhere, and POST for /api/match and /mcp, which change nothing (a
+  résumé is too long, and too private, for an address). There are no CORS headers at all: the page is served from the same
   origin, and other sites' pages can't send JSON here.
 - Errors never reveal internals. Logs hold the method, the route's pattern, the status and the time:
   never the query string, never an address, never a body.
@@ -42,6 +42,8 @@ PUBLIC: dict[str, tuple[tuple[int, int], ...]] = {
     "GET /health": ((60, MINUTE),),
     # Costly (up to a second of the processor). Every change of a filter or page asks again.
     "POST /api/match": ((20, MINUTE), (400, DAY)),
+    # People's AI agents. Each tool they call also spends the allowance of the address above that does the same.
+    "POST /mcp": ((60, MINUTE), (2_000, DAY)),
 }
 # Routes that need an account. There are no accounts yet, so these are always refused.
 PROTECTED: frozenset[str] = frozenset()
@@ -202,6 +204,13 @@ class Door:
                 return _slow_down(int(limiter.per)), route.path
         return None, route.path
 
+    def _spend(self, scope, name: str) -> bool:
+        """Spend one request of this visitor's allowance for another route ("GET /api/jobs"); False when it is used up.
+        /mcp answers what other routes do, and must not be a way around their limits."""
+        key = client_key(scope, self.trusted)
+        route = next(r for r in self.routes if r.name == name)
+        return all(limiter.allow(key) for limiter in route.limits)
+
     async def __call__(self, scope, receive, send):
         """Answer one connection event: HTTP requests go through the checks; lifespan passes straight on."""
         if scope["type"] == "lifespan":
@@ -234,6 +243,7 @@ class Door:
             if refusal is not None:
                 await refusal(scope, receive, send_safely)
             else:
+                scope["appa.spend"] = lambda name: self._spend(scope, name)
                 await self.app(scope, receive, send_safely)
         except Exception as exc:  # the reply says nothing; the log says what and where, never the request
             log.error("request failed: %s at %s (%s)", type(exc).__name__, _where(exc), pattern)

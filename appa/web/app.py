@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException
 
 from appa.search import BadQuery
 from appa.store import db
-from appa.web import matching, replies
+from appa.web import matching, mcp, replies
 from appa.web.api import add_routes
 from appa.web.door import Door, trusted_from_env
 from appa.web.metrics import Metrics
@@ -66,6 +66,7 @@ def build_api(metrics: Metrics | None = None) -> FastAPI:
     )
     api.router.redirect_slashes = False
     add_routes(api)
+    api.add_api_route("/mcp", mcp.answer, methods=["POST"])
     api.add_exception_handler(BadQuery, _bad_query)
     api.add_exception_handler(HTTPException, _http)
     api.add_exception_handler(Exception, _failed)

@@ -163,7 +163,7 @@ how well: [matching.md](matching.md).
   query was understood).
 - `appa.match.board.Board.match(asked, allowed)`: the order; `appa.match.wish`: how a wish is read; `appa.match.model`:
   the small language model.
-- API (JSON, no login, rate-limited; GET except `/api/match`):
+- API (JSON, no login, rate-limited; GET except `/api/match` and `/mcp`):
   - `/api/jobs` with `q`, `level` (comma list), `window` (`1d`, `3d`, `7d`, `30d`, `90d`, `week`
     and `month` for this week (from Monday) or month so far, `all`, a month `2026-11`, a day
     `2026-12-27` or a range `2026-12-01..2026-12-27`; a past month, day or range includes jobs that
@@ -182,3 +182,4 @@ how well: [matching.md](matching.md).
   - `/api/places`: every U.S. state and city with live jobs and its count, most first (reused for 5 minutes).
   - `/api/stats`: jobs live, new today, sources read in the last day, last read time.
   - `/health`.
+- `POST /mcp`: three read-only tools for AI agents over the same code and limits. See `docs/mcp.md`.
