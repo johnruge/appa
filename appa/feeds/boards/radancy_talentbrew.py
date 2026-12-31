@@ -41,12 +41,14 @@ log = logging.getLogger(__name__)
 
 _HOST = re.compile(r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _SEG = r"[A-Za-z0-9%._~-]{1,400}"
-_JOB_PATH = re.compile(rf"^/job/({_SEG})/({_SEG})/(\d{{1,6}})/(\d{{7,20}})/?$")
+_LANG = r"(?:/([a-z]{2}(?:-[a-z]{2})?))?"  # some sites put the language first: /en/job/...
+_JOB_PATH = re.compile(rf"^{_LANG}/job/({_SEG})/({_SEG})/(\d{{1,6}})/(\d{{7,20}})/?$")
 _BOARD_PATH = re.compile(
-    rf"^/(?:job/{_SEG}/{_SEG}/\d{{1,6}}/\d{{7,20}}"
+    rf"^{_LANG}/(?:job/{_SEG}/{_SEG}/\d{{1,6}}/\d{{7,20}}"
     rf"|(?:category|location)/{_SEG}/\d{{1,6}}/\d{{1,20}}/\d{{1,6}})/?$"
 )
-_REFUSED = ("boeing.com",)  # site terms forbid "data mining, robots, or similar data gathering"
+# Their own terms forbid "robots", "data scraping" or "any means to scrape or crawl" (read on 30 Dec 2026).
+_REFUSED = ("boeing.com", "citi.com", "leidos.com", "blackrock.com", "amgen.com")
 _NOT_TALENTBREW = (
     "indeed.com",
     "linkedin.com",
@@ -112,19 +114,24 @@ def _title(seg: str) -> str:
     return " ".join(unquote(seg).replace("-", " ").split())
 
 
+def _job_url(host: str, lang: str | None, *path: str) -> str:
+    """A job page's address, built only from the checked parts of its path."""
+    return f"https://{host}{f'/{lang}' if lang else ''}/job/{'/'.join(path)}"
+
+
 def _listing(loc: str, host: str, company: str) -> Listing:
     """One sitemap job <loc> as a Listing (ValueError for non-job or foreign links)."""
     p = urlparse(loc.strip())
     m = _JOB_PATH.match(p.path)
     if p.scheme not in ("http", "https") or (p.hostname or "").lower() != host or not m or p.query:
         raise ValueError(f"not a job link on {host}: {loc[:80]!r}")
-    city, seg, org, jid = m.groups()
+    lang, city, seg, org, jid = m.groups()
     title = _title(seg)
     hints = {"citizenship_required": "yes"} if _CLEARANCE.search(title) else {}
     return Listing(
         company=company,
         title=title,
-        url=f"https://{host}/job/{city}/{seg}/{org}/{jid}",
+        url=_job_url(host, lang, city, seg, org, jid),
         location=_title(city).title(),
         ats="radancy_talentbrew",
         ats_job_id=jid,
@@ -215,6 +222,7 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
     locs = [loc for loc in _sitemap(host) if _JOB_PATH.match(urlparse(loc.strip()).path)]
     if not locs:
         return []
+    locs.sort(key=lambda loc: _JOB_PATH.match(urlparse(loc.strip()).path)[1] not in (None, "en", "en-us"))  # once each
     out, seen = [], set()
     for loc in locs:
         try:
@@ -288,7 +296,7 @@ def detail(listing: Listing) -> Detail:
     host, m = board_of(listing.url), _JOB_PATH.match(urlparse(listing.url.strip()).path)
     if not host or not m:
         raise ValueError(f"not a talentbrew job link: {listing.url[:80]!r}")
-    d = _posting(f"https://{host}/job/{'/'.join(m.groups())}")
+    d = _posting(_job_url(host, *m.groups()))
     text, hidden = html_to_text(str(d.get("description") or ""))
     org = d.get("hiringOrganization") if isinstance(d.get("hiringOrganization"), dict) else {}
     place, kind = _place(d), _etype(d.get("employmentType"))
@@ -350,7 +358,7 @@ BOARD = register_board(
         "an employer's own board on its ATS: show facts and link to the employer's posting. "
         "Public sitemap.xml and job pages on each company's TalentBrew career site; robots.txt disallows only "
         "/search-jobs/, which is never called. One sitemap request plus one job page per fetch (up to 3 "
-        "if the first ones closed), one job page per detail(). Hosts whose site terms forbid robots (boeing.com) "
+        "if the first ones closed), one job page per detail(). Hosts whose site terms forbid robots (_REFUSED) "
         "are refused.",
         hosts=(),
     )

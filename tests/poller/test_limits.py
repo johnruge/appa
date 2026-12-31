@@ -149,6 +149,20 @@ def test_pause_length_is_bounded():
     assert s.min_pause == timedelta(minutes=10) and s.max_pause >= s.min_pause
 
 
+def test_a_taken_down_workday_posting_does_not_pause_its_server(poller, pg, web):
+    # Workday's own answer about one posting (JSON), many times over, against a refusal by the server (a web page).
+    gone = httpx.Response(403, json={"errorCode": "S22", "httpStatus": 403, "message": "permission denied"})
+    web.routes["https://acme.wd12.myworkdayjobs.com/"] = gone
+    web.routes["https://acme.wd10.myworkdayjobs.com/"] = httpx.Response(403, html="<h1>Forbidden</h1>")
+    limits.start_read()
+    for host in ("wd12", "wd10"):
+        for n in range(3 if host == "wd12" else 2):
+            with pytest.raises(httpx.HTTPStatusError):
+                http.get_json(f"https://acme.{host}.myworkdayjobs.com/wday/cxs/acme/jobs/job/{n}")
+    assert float(_row(pg, "wd12.myworkdayjobs.com")["paused_for"] or -1) < 0
+    assert float(_row(pg, "wd10.myworkdayjobs.com")["paused_for"]) >= 590
+
+
 def test_one_bare_403_does_not_pause_but_a_second_in_the_same_read_does(poller, pg, web, board):
     # Eightfold tenants on the new API answer 403 on the old one; the feed then asks the same host again.
     web.routes["https://co.fake.example/api/old"] = 403
@@ -330,7 +344,7 @@ def test_after_two_checks_boards_ask_before_pages_and_the_pages_of_a_refused_boa
         """The boards whose pages may be asked for now, in order."""
         found = describe.due(poller.pool, poller.settings, clock.now)
         clock.advance(hours=1)  # past the lease, so that the next look finds them again
-        return [j["company"] for j in found]
+        return [j["company"].lower() for j in found]
 
     host, soon = "wd9.myworkdayjobs.com", dataclasses.replace(poller.settings, check_every=timedelta(0))
     assert sorted(due()) == ["open", "shut"]

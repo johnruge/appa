@@ -84,6 +84,10 @@ services:
     command: ["appa", "poll"]
     environment:
       POLL_WORKERS: "${POLL_WORKERS:-8}"
+      # Hand memory back as soon as it is free. Without these each worker thread kept 64 MB pieces it no longer used.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
       POLL_MAX_AGE_DAYS: "${POLL_MAX_AGE_DAYS:-90}" # jobs posted longer ago than this are never saved
       DATABASE_URL: "postgresql://appa_poller:${POLLER_DB_PASSWORD:?run deploy/setup.sh}@db:5432/appa?sslmode=disable"
       CRAWLER_CONTACT: "${CRAWLER_CONTACT:?set CRAWLER_CONTACT in .env (a contact page or project address)}"

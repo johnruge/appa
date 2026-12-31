@@ -252,3 +252,21 @@ def test_board_of():
 def test_slug_validation(slug):
     with pytest.raises(ValueError):
         feed.fetch(slug)
+
+
+def test_a_site_with_the_language_in_its_addresses(feed_http, load_fixture):
+    host = "https://jobs.bd.com"
+    de, en = f"{host}/de/job/heidelberg/ingenieur/159/99344636704", f"{host}/en/job/heidelberg/engineer/159/99344636704"
+    feed_http[f"{host}/sitemap.xml"] = _urlset(de, en, f"{host}/en/about")
+    feed_http[en] = load_fixture("radancy_talentbrew_job.html")
+    (x,) = feed.fetch("jobs.bd.com")  # one job in two languages: the English page
+    assert (x.url, x.title, x.location) == (en, "engineer", "Heidelberg")
+    assert feed.board_of(en) == "jobs.bd.com"
+    assert feed.detail(x).text
+    assert str(feed_http.calls[-1].url) == en
+
+
+@pytest.mark.parametrize("host", ["jobs.citi.com", "careers.leidos.com", "careers.blackrock.com", "careers.amgen.com"])
+def test_sites_whose_terms_forbid_robots_are_refused(host):
+    with pytest.raises(ValueError, match="terms forbid"):
+        feed.fetch(host)

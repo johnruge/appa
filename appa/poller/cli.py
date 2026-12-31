@@ -42,13 +42,15 @@ def seed(args: argparse.Namespace) -> int:
             print(f"no such file: {path}")
             return 2
         boards += sources.boards_from_sqlite(path)
-    boards += sources.boards_from_csv(Path(args.seeds) if getattr(args, "seeds", None) else sources.SEEDS_DIR)
+    seeds = sources.boards_from_csv(Path(args.seeds) if getattr(args, "seeds", None) else sources.SEEDS_DIR)
     with psycopg.connect(url, row_factory=dict_row, connect_timeout=5, application_name="appa-seed") as conn:
         conn.execute("SET statement_timeout = '60s'")
-        added_boards = sources.add_boards(conn, boards, settings)
+        added_boards = sources.add_boards(conn, boards, settings) + sources.add_boards(
+            conn, seeds, settings, names=True
+        )
         added_lists = 0 if getattr(args, "no_lists", False) else sources.add_lists(conn, settings)
         sources.sync_public_use(conn)
-    print(f"boards: {len(boards)} read, {added_boards} new; lists: {added_lists} new")
+    print(f"boards: {len(boards) + len(seeds)} read, {added_boards} new; lists: {added_lists} new")
     return 0
 
 
