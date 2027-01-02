@@ -164,6 +164,7 @@ class BoardFeed:
     terms: str = ""
     hosts: tuple[str, ...] = field(default_factory=tuple)  # hosts it calls, for politeness pacing
     public_use: str = "forbidden"  # see PUBLIC_USE
+    refuses: Callable[[str], bool] | None = None  # slug -> whether that company's own terms forbid reading its board
 
 
 LISTS: dict[str, ListFeed] = {}

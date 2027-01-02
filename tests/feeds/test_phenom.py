@@ -185,6 +185,26 @@ def test_http_errors_raise(feed_http, load_fixture):
         ph.fetch(SLUG, FeedOptions(queries=("a",)))
 
 
+def test_links_follow_the_site_to_the_locale_it_really_has(feed_http, load_fixture):
+    """Molson Coors sends /global/en/search-results to /us/en, and every /global/en job link to its home page."""
+    feed_http[("GET", f"{MA}/global/en/search-results")] = httpx.Response(303, headers={"location": f"{MA}/us/en"})
+    feed_http[("GET", f"{MA}/us/en")] = load_fixture("phenom.html")
+    feed_http[("POST", f"{MA}/widgets")] = _reply([_row(1)], 1)
+    out = ph.fetch("careers.mastercard.com:global:en", FeedOptions(queries=("a",)))
+    assert out[0].url == f"{MA}/us/en/job/R-300001"
+
+
+@pytest.mark.parametrize("path", ["/", "/home", "/careers/en", "/global/en/search-results"])
+def test_links_keep_their_locale_when_the_site_names_no_other(feed_http, load_fixture, path):
+    page = f"{MA}/global/en/search-results"
+    feed_http[("GET", f"{MA}{path}")] = load_fixture("phenom.html")
+    if f"{MA}{path}" != page:
+        feed_http[("GET", page)] = httpx.Response(303, headers={"location": f"{MA}{path}"})
+    feed_http[("POST", f"{MA}/widgets")] = _reply([_row(1)], 1)
+    out = ph.fetch("careers.mastercard.com:global:en", FeedOptions(queries=("a",)))
+    assert out[0].url == f"{MA}/global/en/job/R-300001"
+
+
 def test_unprefixed_slug_and_company_from_site_name(feed_http):
     page = (
         '<meta property="og:site_name" content="Kohl&#39;s" />'

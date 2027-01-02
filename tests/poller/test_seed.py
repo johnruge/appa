@@ -103,6 +103,53 @@ def test_public_use_follows_the_feed(pg, monkeypatch):
         assert c.execute("SELECT public_use FROM sources").fetchone()["public_use"] == "forbidden"
 
 
+def test_a_refused_board_is_never_added(pg, monkeypatch, tmp_path):
+    monkeypatch.setenv("POLLER_DATABASE_URL", pg.poller)
+    (tmp_path / "a.csv").write_text(
+        "ats,slug,company\nradancy_talentbrew,jobs.citi.com,Citi\nradancy_talentbrew,jobs.intuit.com,Intuit\n"
+    )
+    assert cli.seed(_args(seeds=tmp_path, no_lists=True)) == 0
+    assert [r["slug"] for r in _sources(pg)] == ["jobs.intuit.com"]
+
+
+def test_a_board_refused_later_is_switched_off_and_its_jobs_taken_down(pg):
+    ats = "radancy_talentbrew"
+    with pg.connect() as c:
+        ids = {}
+        for slug in ("jobs.citi.com", "jobs.intuit.com"):
+            ids[slug] = c.execute(
+                "INSERT INTO sources (kind, name, slug, public_use, complete, failures) "
+                "VALUES ('board', %s, %s, 'allowed', true, 9) RETURNING id",
+                (ats, slug),
+            ).fetchone()["id"]
+        seen_by = {
+            "citi": ["jobs.citi.com"],
+            "intuit": ["jobs.intuit.com"],
+            "both": ["jobs.citi.com", "jobs.intuit.com"],
+        }
+        for key, slugs in seen_by.items():
+            job = c.execute(
+                "INSERT INTO jobs (key, company, company_norm, title, title_norm, url, public) "
+                "VALUES (%s, 'x', 'x', 't', 't', 'https://x.example/1', true) RETURNING id",
+                (key,),
+            ).fetchone()["id"]
+            for slug in slugs:
+                c.execute(
+                    "INSERT INTO job_sightings (job_id, source_id, url) VALUES (%s, %s, 'https://x.example/1')",
+                    (job, ids[slug]),
+                )
+        assert sources.sync_public_use(c) == [ids["jobs.citi.com"]]
+        assert sources.sync_public_use(c) == []  # and it isn't allowed again by the next start
+        src = {r["slug"]: r for r in c.execute("SELECT * FROM sources")}
+        jobs = {r["key"]: r for r in c.execute("SELECT * FROM jobs")}
+    off, on = src["jobs.citi.com"], src["jobs.intuit.com"]
+    assert (off["public_use"], off["enabled"], off["failures"]) == ("forbidden", False, 0)
+    assert (on["public_use"], on["enabled"], on["failures"]) == ("allowed", True, 9)
+    assert not jobs["citi"]["public"] and jobs["citi"]["closed_at"]
+    for key in ("intuit", "both"):
+        assert jobs[key]["public"] and jobs[key]["closed_at"] is None
+
+
 def test_register_adds_the_two_commands():
     import argparse
 

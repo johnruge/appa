@@ -198,9 +198,15 @@ def save_job(
         job_id = job["id"]
         retag = _update(conn, source, x, job, now)
         old = conn.execute(
-            "SELECT hints FROM job_sightings WHERE job_id = %s AND source_id = %s", (job_id, source["id"])
+            "SELECT hints, url FROM job_sightings WHERE job_id = %s AND source_id = %s", (job_id, source["id"])
         ).fetchone()
         retag = retag or old is None or (old["hints"] or {}) != (x.hints or {})  # new or changed labels
+        if old and old["url"] != x.url and source["kind"] == "board":  # the link it gave before may never have opened
+            conn.execute(
+                "UPDATE jobs SET url = %s, describe_tries = 0, describe_after = NULL "
+                "WHERE id = %s AND url = %s AND NOT has_text",
+                (x.url, job_id, old["url"]),
+            )
         if old is None and source["kind"] == "board":  # it may get the text that the lists with this job couldn't
             conn.execute(
                 "UPDATE jobs SET describe_tries = 0, describe_after = NULL WHERE id = %s AND NOT has_text", (job_id,)

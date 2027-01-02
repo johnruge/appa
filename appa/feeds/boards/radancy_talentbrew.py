@@ -361,5 +361,6 @@ BOARD = register_board(
         "if the first ones closed), one job page per detail(). Hosts whose site terms forbid robots (_REFUSED) "
         "are refused.",
         hosts=(),
+        refuses=lambda slug: _refused(slug.lower().rstrip(".")),
     )
 )
