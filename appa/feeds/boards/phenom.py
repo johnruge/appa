@@ -9,9 +9,10 @@ site's search page once for its tenant code (refNum), locale and company name, t
 opts.queries (50 rows a page, from += 50 until totalHits), filtered to the United States with opts.us_only (under
 every spelling in US_NAMES: HPE says "United States of America", BAE Systems "United States"; if none finds
 anything, that query runs unfiltered). The filter matches every place a job is in: HPE's Westford and Bengaluru job
-is returned for India too. Listing links are https://{domain}/{cc}/{lang}/job/{jobId}. Many Phenom sites front
-Workday: the row's applyUrl (without its /apply suffix) goes in hints["links"] so the Workday copy of the posting
-can be matched and its board found.
+is returned for India too. Listing links are https://{domain}/{cc}/{lang}/job/{jobId}, with the locale path the
+search page ends up at: Molson Coors sends every /global/en page to its /us/en home page, job links too. Many
+Phenom sites front Workday: the row's applyUrl (without its /apply suffix) goes in hints["links"] so the Workday copy
+of the posting can be matched and its board found.
 
 A row's `country` is the first place's only. The other places are plain text that may name their country ("Atlanta,
 Georgia, United States of America") or not ("Bengaluru, Karnātaka, 560048"), so each search also asks for the
@@ -166,8 +167,15 @@ def _company_name(page: str, domain: str) -> str:
     return (labels[-1] if labels else domain).replace("-", " ").title()
 
 
+def _locale_path(url: str) -> str:
+    """The locale path a page is under ("/us/en"), or "" when it has none."""
+    segs = [s.lower() for s in urlparse(url).path.split("/") if s][:2]
+    return f"/{segs[0]}/{segs[1]}" if len(segs) == 2 and _CC.match(segs[0]) and _LANG.match(segs[1]) else ""
+
+
 def _site(domain: str, prefix: str) -> dict:
-    """The tenant's search settings (refNum, locale, country, siteType, company) from its search page."""
+    """The tenant's search settings (refNum, locale, country, siteType, company) from its search page, and the locale
+    path its pages are really under (`prefix`): a site without the one asked for redirects to another."""
     page, final = get_text(f"{_base(domain, prefix)}/search-results")
     if (urlparse(final).hostname or "").lower().rstrip(".") != domain:
         raise ValueError(f"{domain} redirected to another host; not a Phenom career site")
@@ -185,6 +193,7 @@ def _site(domain: str, prefix: str) -> dict:
         "country": country if _CC.match(country) else "us",
         "siteType": site_type if _SITE_TYPE.match(site_type) else "external",
         "company": _company_name(page, domain),
+        "prefix": (prefix and _locale_path(final)) or prefix,
     }
 
 
@@ -361,7 +370,7 @@ def fetch(slug: str, opts: FeedOptions | None = None) -> list[Listing]:
             # as many U.S. jobs as results: the site applied the filter, so each row has a place in the U.S.
             in_us = next((n for n in US_NAMES if us and counts.get(n) == total), "")
             for row in rows:
-                x = _listing(row, domain, prefix, site["company"], list(counts), in_us)
+                x = _listing(row, domain, site["prefix"], site["company"], list(counts), in_us)
                 if x is None or (opts.since and x.posted_at and x.posted_at < opts.since):
                     continue
                 if x.ats_job_id not in seen:  # seen spans queries only to dedupe the output

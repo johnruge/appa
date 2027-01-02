@@ -5,6 +5,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import httpx
 from pollhelp import add_board, add_list, gh, jobs, read
 
+from appa.feeds import Listing
 from appa.sources import http
 
 
@@ -403,3 +404,46 @@ def test_a_crash_while_finishing_a_read_leaves_nothing_half_saved(poller, pg, bo
     with pg.connect() as c:
         src = c.execute("SELECT backfilled, last_ok_at, last_count FROM sources WHERE id = %s", (sid,)).fetchone()
     assert src == {"backfilled": False, "last_ok_at": None, "last_count": None}  # the next read is still a backfill
+
+
+def test_an_unread_job_takes_the_new_link_its_board_gives(poller, pg, board, clock):
+    """Its page may never have opened at the old one: it gets the new link and a new round of tries."""
+    first, second = add_board(pg), add_board(pg, slug="acme2")
+    old = gh(1)
+    new = Listing(**{**old.model_dump(), "url": "https://boards.greenhouse.io/acme/jobs/1"})
+    assert new.key == old.key and new.url != old.url
+    board.jobs["acme"] = board.jobs["acme2"] = [old]
+    read(poller, first)
+    read(poller, second)
+
+    def tried(**more):
+        with pg.connect("poller") as c:
+            c.execute("UPDATE jobs SET describe_tries = 4, describe_after = now() + interval '7 days'")
+            if more:
+                c.execute("UPDATE jobs SET has_text = true")
+
+    tried()
+    read(poller, first)  # the same link: still waiting its turn
+    assert jobs(pg)[old.key]["describe_tries"] == 4
+    board.jobs["acme"] = [new]
+    read(poller, first)
+    job = jobs(pg)[old.key]
+    assert (job["url"], job["describe_tries"], job["describe_after"]) == (new.url, 0, None)
+
+    tried()
+    read(poller, second)  # another board that still gives the old link doesn't change it back
+    read(poller, first)
+    job = jobs(pg)[old.key]
+    assert (job["url"], job["describe_tries"]) == (new.url, 4)
+
+    other = Listing(**{**old.model_dump(), "url": "https://boards.greenhouse.io/acme2/jobs/1"})
+    assert other.key == old.key
+    board.jobs["acme2"] = [other]
+    read(poller, second)  # nor does its own new link replace one that another board gave
+    assert jobs(pg)[old.key]["url"] == new.url
+
+    tried(read=True)
+    board.jobs["acme"] = [old]
+    read(poller, first)  # its page opened at the link it has: keep that one
+    job = jobs(pg)[old.key]
+    assert (job["url"], job["describe_tries"]) == (new.url, 4)

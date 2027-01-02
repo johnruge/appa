@@ -1,7 +1,8 @@
 """The sources table: one row per company board (kind 'board': ats, slug, company) and per list feed (kind
 'list'). Rows come from `appa seed` (a sqlite file of known boards, the committed seed CSVs, every list
 feed) and from discovery (a board link seen in any list's rows). `public_use` always follows the feed's
-own declaration in appa/feeds.
+own declaration in appa/feeds, except for boards the feed refuses (BoardFeed.refuses: the company's terms forbid
+reading them): those are never added, and ones already here are switched off and their jobs taken down.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ def clean_board(ats: str, slug: str, company: str = "") -> tuple[str, str, str] 
     if not _ATS.match(ats) or ats not in feeds.boards_registry() or not slug or len(slug) > MAX_SLUG:
         return None
     if any(c.isspace() or ord(c) < 32 for c in slug):  # slugs are one word; anything else is junk
+        return None
+    if _refuses(ats, slug):
         return None
     if ats in CASELESS:
         slug = slug.lower()
@@ -91,14 +94,48 @@ def _use(value: str) -> str:
     return value if value in feeds.PUBLIC_USE else "forbidden"
 
 
+def _refuses(ats: str, slug: str) -> bool:
+    """Whether the feed refuses this board because the company's terms forbid reading it."""
+    feed = feeds.boards_registry().get(ats)
+    return bool(feed and feed.refuses and feed.refuses(slug))
+
+
+def _take_down(conn: Connection, refused: list[int]) -> list[int]:
+    """Switch these sources off for good, and close and hide the jobs no other source we may show has seen; returns
+    the ids of sources that changed. Closed jobs' links are never checked again."""
+    rows = conn.execute(
+        """
+        UPDATE sources SET public_use = 'forbidden', enabled = false, failures = 0
+        WHERE id = ANY(%s) AND (public_use <> 'forbidden' OR enabled OR failures <> 0) RETURNING id
+        """,  # failures = 0: a source that is off because of its failures is tried again every week
+        (refused,),
+    ).fetchall()
+    conn.execute(
+        """
+        UPDATE jobs j SET public = false, waiting = false, closed_at = coalesce(j.closed_at, now()), updated_at = now()
+        WHERE (j.closed_at IS NULL OR j.public OR j.waiting)
+          AND j.id IN (SELECT job_id FROM job_sightings WHERE source_id = ANY(%s))
+          AND NOT EXISTS (
+            SELECT 1 FROM job_sightings js JOIN sources s ON s.id = js.source_id
+            WHERE js.job_id = j.id AND s.public_use IN ('allowed', 'attribution'))
+        """,
+        (refused,),
+    )
+    return [r["id"] for r in rows]
+
+
 def sync_public_use(conn: Connection) -> list[int]:
-    """Make every source's public_use match its feed's declaration; returns the ids of sources that changed."""
-    changed = []
+    """Make every source's public_use match its feed's declaration, and take down the boards the feeds refuse;
+    returns the ids of sources that changed."""
+    boards = conn.execute("SELECT id, name, slug FROM sources WHERE kind = 'board'").fetchall()
+    refused = [r["id"] for r in boards if _refuses(r["name"], r["slug"])]
+    changed = _take_down(conn, refused) if refused else []
     for kind, registry in (("board", feeds.boards_registry()), ("list", feeds.lists_registry())):
         for name, feed in registry.items():
             rows = conn.execute(
-                "UPDATE sources SET public_use = %s WHERE kind = %s AND name = %s AND public_use <> %s RETURNING id",
-                (_use(feed.public_use), kind, name, _use(feed.public_use)),
+                "UPDATE sources SET public_use = %s WHERE kind = %s AND name = %s AND public_use <> %s "
+                "AND id <> ALL(%s) RETURNING id",
+                (_use(feed.public_use), kind, name, _use(feed.public_use), refused),
             ).fetchall()
             changed += [r["id"] for r in rows]
     return changed
